@@ -115,8 +115,9 @@ data class DownloadTarget(
 
 @Composable
 fun StreamVaultSettingsDialog(
-    currentKey: String,
-    isUsingLocalOverride: Boolean,
+    connection: com.example.data.local.TmdbConnectionConfig,
+    onSaveProxyUrl: (String) -> Unit,
+    onClearProxyUrl: () -> Unit,
     onSaveApiKey: (String) -> Unit,
     onClearApiKey: () -> Unit,
     adMobSettings: AdMobSettings,
@@ -138,7 +139,17 @@ fun StreamVaultSettingsDialog(
     onDismiss: () -> Unit
 ) {
     var selectedTab by remember { mutableStateOf(0) }
-    var apiKeyInput by remember(currentKey) { mutableStateOf(currentKey) }
+    var useProxyMode by remember(connection.isUsingLocalKey, connection.isUsingProxy) {
+        mutableStateOf(!connection.isUsingLocalKey)
+    }
+    var proxyUrlInput by remember(connection.proxyUrl, connection.isUsingLocalProxyOverride) {
+        mutableStateOf(
+            if (connection.isUsingLocalProxyOverride) connection.proxyUrl else ""
+        )
+    }
+    var apiKeyInput by remember(connection.isUsingLocalKey, connection.apiKey) {
+        mutableStateOf(if (connection.isUsingLocalKey) connection.apiKey else "")
+    }
     var showKey by remember { mutableStateOf(false) }
 
     Dialog(
@@ -182,7 +193,7 @@ fun StreamVaultSettingsDialog(
                     FilterChip(
                         selected = selectedTab == 0,
                         onClick = { selectedTab = 0 },
-                        label = { Text("TMDB API") },
+                        label = { Text("TMDB Connection") },
                         shape = CircleShape,
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = ApplePureWhite,
@@ -243,53 +254,46 @@ fun StreamVaultSettingsDialog(
                         color = AppleTextSecondary
                     )
 
-                    OutlinedTextField(
-                        value = apiKeyInput,
-                        onValueChange = { apiKeyInput = it },
-                        label = { Text(stringResource(R.string.api_key_label)) },
-                        placeholder = { Text("Paste TMDB v3 API key (32-char hex)…") },
-                        singleLine = true,
-                        visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
-                        trailingIcon = {
-                            IconButton(onClick = { showKey = !showKey }) {
-                                Icon(
-                                    imageVector = if (showKey) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                                    contentDescription = if (showKey) "Hide key" else "Show key",
-                                    tint = AppleTextSecondary
-                                )
-                            }
-                        },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = ApplePureWhite,
-                            unfocusedBorderColor = AppleFrostedBorder,
-                            focusedTextColor = AppleTextPrimary,
-                            unfocusedTextColor = AppleTextPrimary,
-                            focusedLabelColor = ApplePureWhite,
-                            unfocusedLabelColor = AppleTextSecondary
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("tmdb_api_key_input")
-                    )
-
                     Surface(
                         color = AppleCardSurface,
                         shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, AppleHairline)
+                        border = BorderStroke(
+                            1.dp,
+                            when {
+                                connection.isUsingLocalProxyOverride || connection.isUsingLocalKey -> AppleBlue.copy(alpha = 0.5f)
+                                connection.hasBuiltInProxy -> AppleMint.copy(alpha = 0.5f)
+                                else -> AppleRed.copy(alpha = 0.45f)
+                            }
+                        )
                     ) {
                         Row(
-                            modifier = Modifier.padding(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.Top
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Info,
                                 contentDescription = null,
-                                tint = AppleBlue,
+                                tint = when {
+                                    connection.isUsingLocalProxyOverride || connection.isUsingLocalKey -> AppleBlue
+                                    connection.hasBuiltInProxy -> AppleMint
+                                    else -> AppleRed
+                                },
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = "Get a free v3 API key at themoviedb.org/settings/api. Keys saved here are stored locally on your device.",
+                                text = when {
+                                    connection.isUsingLocalProxyOverride ->
+                                        "Custom keyless proxy active (${connection.proxyUrl}). No TMDB key is stored in the APK."
+                                    connection.isUsingLocalKey ->
+                                        "Personal TMDB key active on this device only (never compiled into the APK)."
+                                    connection.hasBuiltInProxy ->
+                                        "Keyless proxy URL is active. TMDB loads via your server proxy with zero API keys inside the APK."
+                                    else ->
+                                        "No TMDB proxy URL or local key configured yet. Deploy tmdb-proxy/ and enter its URL below, or paste a personal TMDB v3 key."
+                                },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = AppleTextSecondary
                             )
@@ -298,48 +302,189 @@ fun StreamVaultSettingsDialog(
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (isUsingLocalOverride) {
-                            TextButton(
-                                onClick = {
-                                    onClearApiKey()
-                                    onDismiss()
-                                },
-                                modifier = Modifier.testTag("clear_api_key_button")
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.clear_key),
-                                    color = AppleRed
-                                )
-                            }
-                        } else {
-                            Spacer(modifier = Modifier.width(1.dp))
-                        }
+                        FilterChip(
+                            selected = useProxyMode,
+                            onClick = { useProxyMode = true },
+                            label = { Text("Keyless Proxy") },
+                            shape = CircleShape,
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = AppleBlue,
+                                selectedLabelColor = ApplePureWhite,
+                                containerColor = AppleFrostedPill,
+                                labelColor = AppleTextSecondary
+                            ),
+                            modifier = Modifier.testTag("mode_chip_proxy")
+                        )
+                        FilterChip(
+                            selected = !useProxyMode,
+                            onClick = { useProxyMode = false },
+                            label = { Text("Device-Only Key") },
+                            shape = CircleShape,
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = AppleBlue,
+                                selectedLabelColor = ApplePureWhite,
+                                containerColor = AppleFrostedPill,
+                                labelColor = AppleTextSecondary
+                            ),
+                            modifier = Modifier.testTag("mode_chip_key")
+                        )
+                    }
 
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(
-                                onClick = onDismiss,
-                                border = BorderStroke(1.dp, AppleFrostedBorder),
-                                shape = CircleShape
-                            ) {
-                                Text("Close", color = AppleTextSecondary)
+                    if (useProxyMode) {
+                        OutlinedTextField(
+                            value = proxyUrlInput,
+                            onValueChange = { proxyUrlInput = it },
+                            label = { Text("Backend TMDB Proxy URL") },
+                            placeholder = {
+                                Text(
+                                    if (connection.hasBuiltInProxy) "Override: ${connection.builtInProxyUrl}"
+                                    else "https://svtv-tmdb-proxy.yourname.workers.dev/"
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(Icons.Filled.Link, contentDescription = null, tint = AppleTextSecondary)
+                            },
+                            singleLine = true,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = ApplePureWhite,
+                                unfocusedBorderColor = AppleFrostedBorder,
+                                focusedTextColor = AppleTextPrimary,
+                                unfocusedTextColor = AppleTextPrimary,
+                                focusedLabelColor = ApplePureWhite,
+                                unfocusedLabelColor = AppleTextSecondary
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("tmdb_proxy_url_input")
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (connection.isUsingLocalProxyOverride || connection.isUsingLocalKey) {
+                                TextButton(
+                                    onClick = {
+                                        onClearProxyUrl()
+                                        onClearApiKey()
+                                        onDismiss()
+                                    },
+                                    modifier = Modifier.testTag("clear_proxy_url_button")
+                                ) {
+                                    Text(
+                                        text = if (connection.hasBuiltInProxy) "Use Bundled Proxy" else "Clear Proxy",
+                                        color = AppleRed
+                                    )
+                                }
+                            } else {
+                                Spacer(modifier = Modifier.width(1.dp))
                             }
-                            Button(
-                                onClick = {
-                                    onSaveApiKey(apiKeyInput.trim())
-                                    onDismiss()
-                                },
-                                enabled = apiKeyInput.isNotBlank(),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = ApplePureWhite,
-                                    contentColor = AppleObsidian
-                                ),
-                                shape = CircleShape,
-                                modifier = Modifier.testTag("save_api_key_button")
-                            ) {
-                                Text(stringResource(R.string.save_key), fontWeight = FontWeight.Bold)
+
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = onDismiss,
+                                    border = BorderStroke(1.dp, AppleFrostedBorder),
+                                    shape = CircleShape
+                                ) {
+                                    Text("Close", color = AppleTextSecondary)
+                                }
+                                Button(
+                                    onClick = {
+                                        onSaveProxyUrl(proxyUrlInput.trim())
+                                        onDismiss()
+                                    },
+                                    enabled = proxyUrlInput.isNotBlank(),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = ApplePureWhite,
+                                        contentColor = AppleObsidian
+                                    ),
+                                    shape = CircleShape,
+                                    modifier = Modifier.testTag("save_proxy_url_button")
+                                ) {
+                                    Text("Save Proxy", fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    } else {
+                        OutlinedTextField(
+                            value = apiKeyInput,
+                            onValueChange = { apiKeyInput = it },
+                            label = { Text(stringResource(R.string.api_key_label)) },
+                            placeholder = {
+                                Text("Paste TMDB v3 API key (32-char hex)…")
+                            },
+                            singleLine = true,
+                            visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+                            trailingIcon = {
+                                IconButton(onClick = { showKey = !showKey }) {
+                                    Icon(
+                                        imageVector = if (showKey) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                        contentDescription = if (showKey) "Hide key" else "Show key",
+                                        tint = AppleTextSecondary
+                                    )
+                                }
+                            },
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = ApplePureWhite,
+                                unfocusedBorderColor = AppleFrostedBorder,
+                                focusedTextColor = AppleTextPrimary,
+                                unfocusedTextColor = AppleTextPrimary,
+                                focusedLabelColor = ApplePureWhite,
+                                unfocusedLabelColor = AppleTextSecondary
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("tmdb_api_key_input")
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (connection.isUsingLocalKey) {
+                                TextButton(
+                                    onClick = {
+                                        onClearApiKey()
+                                        onDismiss()
+                                    },
+                                    modifier = Modifier.testTag("clear_api_key_button")
+                                ) {
+                                    Text(
+                                        text = if (connection.hasBuiltInProxy) "Use Bundled Proxy" else stringResource(R.string.clear_key),
+                                        color = AppleRed
+                                    )
+                                }
+                            } else {
+                                Spacer(modifier = Modifier.width(1.dp))
+                            }
+
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = onDismiss,
+                                    border = BorderStroke(1.dp, AppleFrostedBorder),
+                                    shape = CircleShape
+                                ) {
+                                    Text("Close", color = AppleTextSecondary)
+                                }
+                                Button(
+                                    onClick = {
+                                        onSaveApiKey(apiKeyInput.trim())
+                                        onDismiss()
+                                    },
+                                    enabled = apiKeyInput.isNotBlank(),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = ApplePureWhite,
+                                        contentColor = AppleObsidian
+                                    ),
+                                    shape = CircleShape,
+                                    modifier = Modifier.testTag("save_api_key_button")
+                                ) {
+                                    Text(stringResource(R.string.save_key), fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
                     }
@@ -576,7 +721,7 @@ fun DownloadOptionsDialog(
                 )
 
                 Text(
-                    text = "Saves to StreamVaultDownloads/${target.downloadId}.mp4",
+                    text = "Saves via Android DownloadManager to Downloads/SVTV/${target.downloadId}.mp4",
                     style = MaterialTheme.typography.labelSmall,
                     color = AppleTextSecondary
                 )
@@ -958,18 +1103,18 @@ private fun ExistingDownloadStatusCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 when (entity.downloadStatus) {
-                    DownloadStatus.DOWNLOADING -> {
+                    DownloadStatus.QUEUED, DownloadStatus.DOWNLOADING, DownloadStatus.PAUSED -> {
                         OutlinedButton(
-                            onClick = onPause,
+                            onClick = onDelete,
                             border = BorderStroke(1.dp, AppleFrostedBorder),
                             shape = CircleShape
                         ) {
-                            Icon(Icons.Filled.Pause, contentDescription = null, tint = ApplePureWhite, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Filled.DeleteOutline, contentDescription = null, tint = AppleRed, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Pause", color = AppleTextPrimary)
+                            Text("Cancel", color = AppleRed)
                         }
                     }
-                    DownloadStatus.PAUSED, DownloadStatus.FAILED -> {
+                    DownloadStatus.FAILED -> {
                         OutlinedButton(
                             onClick = onResume,
                             border = BorderStroke(1.dp, AppleFrostedBorder),
@@ -977,7 +1122,7 @@ private fun ExistingDownloadStatusCard(
                         ) {
                             Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = ApplePureWhite, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Resume", color = AppleTextPrimary)
+                            Text("Retry", color = AppleTextPrimary)
                         }
                     }
                     DownloadStatus.COMPLETED -> {

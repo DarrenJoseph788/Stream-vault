@@ -16,12 +16,50 @@ import com.example.data.model.CustomHeaderPreset
 import com.example.data.model.StreamServer
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "streamvault_settings")
+
+data class TmdbConnectionConfig(
+    val proxyUrl: String = "",
+    val apiKey: String = "",
+    val builtInProxyUrl: String = "",
+    val isUsingLocalProxyOverride: Boolean = false,
+    val isUsingLocalKey: Boolean = false
+) {
+    val hasBuiltInProxy: Boolean get() = builtInProxyUrl.isNotBlank()
+    val isUsingProxy: Boolean get() = proxyUrl.isNotBlank()
+    val isConfigured: Boolean get() = proxyUrl.isNotBlank() || apiKey.isNotBlank()
+    val requestApiKey: String? get() = if (isUsingProxy) null else apiKey.takeIf { it.isNotBlank() }
+    val effectiveBaseUrl: String
+        get() = normalizeTmdbProxyBaseUrl(proxyUrl) ?: DEFAULT_TMDB_BASE_URL
+
+    companion object {
+        const val DEFAULT_TMDB_BASE_URL = "https://api.themoviedb.org/3/"
+        const val PROXY_PLACEHOLDER = "MY_TMDB_PROXY_URL"
+
+        fun normalizeTmdbProxyBaseUrl(raw: String?): String? {
+            val trimmed = raw.orEmpty().trim()
+            if (trimmed.isEmpty() || trimmed == PROXY_PLACEHOLDER) return null
+            val withScheme = if (
+                trimmed.startsWith("https://", ignoreCase = true) ||
+                trimmed.startsWith("http://", ignoreCase = true)
+            ) {
+                trimmed
+            } else {
+                "https://$trimmed"
+            }
+            val parsed = withScheme.toHttpUrlOrNull() ?: return null
+            val base = parsed.toString()
+            return if (base.endsWith("/")) base else "$base/"
+        }
+    }
+}
 
 class SettingsDataStore(private val context: Context) {
 
     private object Keys {
+        val TMDB_PROXY_URL = stringPreferencesKey("tmdb_proxy_url")
         val TMDB_API_KEY = stringPreferencesKey("tmdb_api_key")
         val PREFERRED_SERVER = stringPreferencesKey("preferred_server")
         val LAST_CUSTOM_HEADERS = stringPreferencesKey("last_custom_headers")
@@ -32,18 +70,47 @@ class SettingsDataStore(private val context: Context) {
         val ADMOB_BANNER_POSITION = stringPreferencesKey("admob_banner_position")
     }
 
-    val savedApiKeyFlow: Flow<String> = context.dataStore.data.map { prefs ->
-        val localKey = prefs[Keys.TMDB_API_KEY].orEmpty().trim()
-        if (localKey.isNotEmpty()) {
-            localKey
-        } else {
-            val buildKey = BuildConfig.TMDB_API_KEY.trim()
-            if (buildKey == "MY_TMDB_API_KEY") "" else buildKey
-        }
-    }
+    val builtInProxyUrl: String
+        get() = TmdbConnectionConfig.normalizeTmdbProxyBaseUrl(BuildConfig.TMDB_PROXY_URL).orEmpty()
 
-    val isUsingLocalOverrideFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
-        !prefs[Keys.TMDB_API_KEY].isNullOrBlank()
+    val hasBuiltInProxy: Boolean
+        get() = builtInProxyUrl.isNotBlank()
+
+    val tmdbConnectionFlow: Flow<TmdbConnectionConfig> = context.dataStore.data.map { prefs ->
+        val localProxy = TmdbConnectionConfig.normalizeTmdbProxyBaseUrl(prefs[Keys.TMDB_PROXY_URL]).orEmpty()
+        val localKey = prefs[Keys.TMDB_API_KEY].orEmpty().trim()
+        val bundledProxy = builtInProxyUrl
+
+        when {
+            localProxy.isNotBlank() -> TmdbConnectionConfig(
+                proxyUrl = localProxy,
+                apiKey = "",
+                builtInProxyUrl = bundledProxy,
+                isUsingLocalProxyOverride = true,
+                isUsingLocalKey = false
+            )
+            localKey.isNotBlank() -> TmdbConnectionConfig(
+                proxyUrl = "",
+                apiKey = localKey,
+                builtInProxyUrl = bundledProxy,
+                isUsingLocalProxyOverride = false,
+                isUsingLocalKey = true
+            )
+            bundledProxy.isNotBlank() -> TmdbConnectionConfig(
+                proxyUrl = bundledProxy,
+                apiKey = "",
+                builtInProxyUrl = bundledProxy,
+                isUsingLocalProxyOverride = false,
+                isUsingLocalKey = false
+            )
+            else -> TmdbConnectionConfig(
+                proxyUrl = "",
+                apiKey = "",
+                builtInProxyUrl = "",
+                isUsingLocalProxyOverride = false,
+                isUsingLocalKey = false
+            )
+        }
     }
 
     val preferredServerFlow: Flow<StreamServer> = context.dataStore.data.map { prefs ->
@@ -80,9 +147,25 @@ class SettingsDataStore(private val context: Context) {
         )
     }
 
+    suspend fun saveProxyUrl(proxyUrl: String): Boolean {
+        val normalized = TmdbConnectionConfig.normalizeTmdbProxyBaseUrl(proxyUrl) ?: return false
+        context.dataStore.edit { prefs ->
+            prefs[Keys.TMDB_PROXY_URL] = normalized
+            prefs.remove(Keys.TMDB_API_KEY)
+        }
+        return true
+    }
+
+    suspend fun clearProxyUrl() {
+        context.dataStore.edit { prefs ->
+            prefs.remove(Keys.TMDB_PROXY_URL)
+        }
+    }
+
     suspend fun saveApiKey(apiKey: String) {
         context.dataStore.edit { prefs ->
             prefs[Keys.TMDB_API_KEY] = apiKey.trim()
+            prefs.remove(Keys.TMDB_PROXY_URL)
         }
     }
 

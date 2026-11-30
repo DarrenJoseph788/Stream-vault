@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.SettingsDataStore
+import com.example.data.local.TmdbConnectionConfig
 import com.example.data.local.WatchlistEntity
 import com.example.data.model.TmdbMediaItem
 import com.example.data.repository.HomeFeedData
@@ -30,11 +31,8 @@ class HomeViewModel(
     private val settingsDataStore: SettingsDataStore
 ) : ViewModel() {
 
-    val activeApiKey: StateFlow<String> = settingsDataStore.savedApiKeyFlow
-        .stateIn(viewModelScope, SharingStarted.Eagerly, "")
-
-    val isUsingLocalKey: StateFlow<Boolean> = settingsDataStore.isUsingLocalOverrideFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+    val tmdbConnection: StateFlow<TmdbConnectionConfig> = settingsDataStore.tmdbConnectionFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, TmdbConnectionConfig())
 
     val watchlist: StateFlow<List<WatchlistEntity>> = mediaRepository.watchlist
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -56,15 +54,15 @@ class HomeViewModel(
 
     init {
         viewModelScope.launch {
-            settingsDataStore.savedApiKeyFlow
+            settingsDataStore.tmdbConnectionFlow
                 .distinctUntilChanged()
-                .collectLatest { key ->
-                    if (key.isBlank()) {
+                .collectLatest { config ->
+                    if (!config.isConfigured) {
                         _homeState.value = UiState.Idle
                         _moviesState.value = UiState.Idle
                         _tvState.value = UiState.Idle
                     } else {
-                        loadAllCatalogs(key)
+                        loadAllCatalogs(config)
                     }
                 }
         }
@@ -78,14 +76,14 @@ class HomeViewModel(
                     if (trimmed.isEmpty()) {
                         _searchState.value = UiState.Idle
                     } else {
-                        val key = settingsDataStore.savedApiKeyFlow.first()
-                        if (key.isBlank()) {
+                        val config = settingsDataStore.tmdbConnectionFlow.first()
+                        if (!config.isConfigured) {
                             _searchState.value = UiState.Error(
-                                "Configure your TMDB v3 API key in Settings to search.",
+                                "Connect a TMDB proxy URL or enter a personal API key in Settings to search.",
                                 isAuthError = true
                             )
                         } else {
-                            performSearch(key, trimmed)
+                            performSearch(config, trimmed)
                         }
                     }
                 }
@@ -103,17 +101,17 @@ class HomeViewModel(
 
     fun refreshCatalogs() {
         viewModelScope.launch {
-            val key = settingsDataStore.savedApiKeyFlow.first()
-            if (key.isNotBlank()) {
-                loadAllCatalogs(key)
+            val config = settingsDataStore.tmdbConnectionFlow.first()
+            if (config.isConfigured) {
+                loadAllCatalogs(config)
             }
         }
     }
 
-    private fun loadAllCatalogs(apiKey: String) {
+    private fun loadAllCatalogs(config: TmdbConnectionConfig) {
         viewModelScope.launch {
             _homeState.value = UiState.Loading
-            mediaRepository.fetchHomeFeed(apiKey).fold(
+            mediaRepository.fetchHomeFeed(config).fold(
                 onSuccess = { _homeState.value = UiState.Success(it) },
                 onFailure = { err ->
                     _homeState.value = UiState.Error(
@@ -125,7 +123,7 @@ class HomeViewModel(
         }
         viewModelScope.launch {
             _moviesState.value = UiState.Loading
-            mediaRepository.fetchMoviesCatalog(apiKey).fold(
+            mediaRepository.fetchMoviesCatalog(config).fold(
                 onSuccess = { _moviesState.value = UiState.Success(it) },
                 onFailure = { err ->
                     _moviesState.value = UiState.Error(
@@ -137,7 +135,7 @@ class HomeViewModel(
         }
         viewModelScope.launch {
             _tvState.value = UiState.Loading
-            mediaRepository.fetchTvCatalog(apiKey).fold(
+            mediaRepository.fetchTvCatalog(config).fold(
                 onSuccess = { _tvState.value = UiState.Success(it) },
                 onFailure = { err ->
                     _tvState.value = UiState.Error(
@@ -149,9 +147,9 @@ class HomeViewModel(
         }
     }
 
-    private suspend fun performSearch(apiKey: String, query: String) {
+    private suspend fun performSearch(config: TmdbConnectionConfig, query: String) {
         _searchState.value = UiState.Loading
-        mediaRepository.searchMulti(apiKey, query).fold(
+        mediaRepository.searchMulti(config, query).fold(
             onSuccess = { _searchState.value = UiState.Success(it) },
             onFailure = { err ->
                 _searchState.value = UiState.Error(
@@ -160,6 +158,19 @@ class HomeViewModel(
                 )
             }
         )
+    }
+
+    fun saveProxyUrl(url: String, onComplete: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            val ok = settingsDataStore.saveProxyUrl(url)
+            onComplete(ok)
+        }
+    }
+
+    fun clearProxyUrl() {
+        viewModelScope.launch {
+            settingsDataStore.clearProxyUrl()
+        }
     }
 
     fun saveApiKey(key: String) {

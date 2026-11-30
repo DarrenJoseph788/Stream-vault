@@ -24,7 +24,6 @@ import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.OfflinePin
-import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Science
@@ -110,7 +109,7 @@ fun DownloadsScreen(
                     color = AppleTextPrimary
                 )
                 Text(
-                    text = "Internal StreamVaultDownloads/",
+                    text = "Android DownloadManager · Downloads/SVTV/",
                     style = MaterialTheme.typography.bodyMedium,
                     color = AppleTextSecondary
                 )
@@ -228,7 +227,7 @@ fun DownloadsScreen(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = "Downloads use native Android OkHttp streaming with optional Referer, User-Agent, and extra headers, saving files to filesDir/StreamVaultDownloads/ for offline Media3 playback.",
+                                text = "Downloads are queued through Android's native DownloadManager with optional Referer, User-Agent, and extra headers, saving to Downloads/SVTV/ for offline Media3 playback.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = AppleTextSecondary
                             )
@@ -561,31 +560,16 @@ private fun DownloadItemCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 when (item.downloadStatus) {
-                    DownloadStatus.DOWNLOADING -> {
+                    DownloadStatus.QUEUED, DownloadStatus.DOWNLOADING, DownloadStatus.PAUSED -> {
                         OutlinedButton(
-                            onClick = onPause,
+                            onClick = onDelete,
                             border = BorderStroke(1.dp, AppleFrostedBorder),
                             shape = CircleShape,
                             modifier = Modifier.height(40.dp)
                         ) {
-                            Icon(Icons.Filled.Pause, contentDescription = null, tint = ApplePureWhite, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Filled.DeleteOutline, contentDescription = null, tint = AppleRed, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Pause", color = AppleTextPrimary)
-                        }
-                    }
-                    DownloadStatus.PAUSED -> {
-                        Button(
-                            onClick = onResume,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = AppleFrostedPill,
-                                contentColor = ApplePureWhite
-                            ),
-                            shape = CircleShape,
-                            modifier = Modifier.height(40.dp)
-                        ) {
-                            Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Resume")
+                            Text("Cancel", color = AppleRed)
                         }
                     }
                     DownloadStatus.FAILED -> {
@@ -620,7 +604,6 @@ private fun DownloadItemCard(
                             Text("Play Offline", fontWeight = FontWeight.Bold)
                         }
                     }
-                    DownloadStatus.QUEUED -> Unit
                 }
             }
         }

@@ -32,6 +32,9 @@ interface DownloadDao {
     @Query("SELECT * FROM downloads WHERE id = :id LIMIT 1")
     fun observeById(id: String): Flow<DownloadEntity?>
 
+    @Query("SELECT * FROM downloads WHERE status IN ('QUEUED', 'DOWNLOADING', 'PAUSED')")
+    suspend fun getActiveDownloads(): List<DownloadEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(item: DownloadEntity)
 
@@ -44,6 +47,19 @@ interface DownloadDao {
         totalBytes: Long,
         status: String,
         errorMessage: String? = null
+    )
+
+    @Query(
+        "UPDATE downloads SET downloadedBytes = :downloadedBytes, totalBytes = :totalBytes, status = :status, errorMessage = :errorMessage, localFilePath = :localFilePath, fileUri = :fileUri WHERE id = :id"
+    )
+    suspend fun updateSystemDownloadState(
+        id: String,
+        downloadedBytes: Long,
+        totalBytes: Long,
+        status: String,
+        errorMessage: String?,
+        localFilePath: String,
+        fileUri: String
     )
 
     @Query("DELETE FROM downloads WHERE id = :id")

@@ -1,5 +1,6 @@
 package com.example.ui
 
+import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -71,7 +72,10 @@ import com.example.data.local.DownloadEntity
 import com.example.data.local.DownloadStatus
 import com.example.data.model.BannerPosition
 import com.example.data.model.SampleStreamCatalog
+import com.example.data.model.StreamServer
 import com.example.ui.components.AdMobBannerBar
+import com.example.ui.components.BulkDownloadDialog
+import com.example.ui.components.BulkDownloadTarget
 import com.example.ui.components.DownloadOptionsDialog
 import com.example.ui.components.DownloadTarget
 import com.example.ui.components.NavTabSpec
@@ -82,6 +86,7 @@ import com.example.ui.screens.DetailScreen
 import com.example.ui.screens.DownloadsScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.MoviesScreen
+import com.example.ui.screens.StreamPlayerScreen
 import com.example.ui.screens.TvShowsScreen
 import com.example.ui.screens.WatchlistScreen
 import com.example.ui.theme.AppleBlue
@@ -137,8 +142,7 @@ fun StreamVaultApp(appContainer: AppContainer) {
         )
     )
 
-    val activeApiKey by homeViewModel.activeApiKey.collectAsStateWithLifecycle()
-    val isUsingLocalKey by homeViewModel.isUsingLocalKey.collectAsStateWithLifecycle()
+    val tmdbConnection by homeViewModel.tmdbConnection.collectAsStateWithLifecycle()
     val homeState by homeViewModel.homeState.collectAsStateWithLifecycle()
     val moviesState by homeViewModel.moviesState.collectAsStateWithLifecycle()
     val tvState by homeViewModel.tvState.collectAsStateWithLifecycle()
@@ -169,9 +173,11 @@ fun StreamVaultApp(appContainer: AppContainer) {
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
     val isTopLevelRoute = TopLevelTab.entries.any { it.route == currentRoute }
+    val isPlayerRoute = currentRoute?.startsWith("player/") == true
 
     var showSettingsDialog by remember { mutableStateOf(false) }
     var activeDownloadTarget by remember { mutableStateOf<DownloadTarget?>(null) }
+    var activeBulkDownloadTarget by remember { mutableStateOf<BulkDownloadTarget?>(null) }
     var activeOfflinePlayback by remember { mutableStateOf<DownloadEntity?>(null) }
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -191,6 +197,17 @@ fun StreamVaultApp(appContainer: AppContainer) {
         navController.navigate("detail/$mediaType/$tmdbId")
     }
 
+    fun navigateToPlayer(
+        mediaType: String,
+        tmdbId: Int,
+        title: String,
+        season: Int = 1,
+        episode: Int = 1
+    ) {
+        val encodedTitle = Uri.encode(title)
+        navController.navigate("player/$mediaType/$tmdbId?season=$season&episode=$episode&title=$encodedTitle")
+    }
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
@@ -200,7 +217,7 @@ fun StreamVaultApp(appContainer: AppContainer) {
 
         Scaffold(
             containerColor = AppleObsidian,
-            contentWindowInsets = WindowInsets.safeDrawing,
+            contentWindowInsets = if (isPlayerRoute) WindowInsets(0, 0, 0, 0) else WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
                 Column {
@@ -214,7 +231,7 @@ fun StreamVaultApp(appContainer: AppContainer) {
                                 }
                             },
                             onClearSearch = homeViewModel::clearSearch,
-                            hasApiKey = activeApiKey.isNotBlank(),
+                            hasApiKey = tmdbConnection.isConfigured,
                             onOpenSettings = { showSettingsDialog = true },
                             showInlineTabs = useWideInlineTabs,
                             tabs = navTabSpecs,
@@ -263,7 +280,7 @@ fun StreamVaultApp(appContainer: AppContainer) {
                 ) {
                     composable(TopLevelTab.HOME.route) {
                         HomeScreen(
-                            hasApiKey = activeApiKey.isNotBlank(),
+                            hasApiKey = tmdbConnection.isConfigured,
                             homeState = homeState,
                             searchQuery = searchQuery,
                             searchState = searchState,
@@ -272,6 +289,13 @@ fun StreamVaultApp(appContainer: AppContainer) {
                             onRetry = homeViewModel::refreshCatalogs,
                             onItemClick = { item ->
                                 navigateToDetail(item.resolvedMediaType(), item.id)
+                            },
+                            onWatchNow = { item ->
+                                navigateToPlayer(
+                                    mediaType = item.resolvedMediaType(),
+                                    tmdbId = item.id,
+                                    title = item.displayTitle
+                                )
                             },
                             onToggleWatchlist = { item, saved ->
                                 homeViewModel.toggleWatchlist(item, saved)
@@ -287,7 +311,7 @@ fun StreamVaultApp(appContainer: AppContainer) {
 
                     composable(TopLevelTab.MOVIES.route) {
                         MoviesScreen(
-                            hasApiKey = activeApiKey.isNotBlank(),
+                            hasApiKey = tmdbConnection.isConfigured,
                             moviesState = moviesState,
                             onOpenSettings = { showSettingsDialog = true },
                             onRetry = homeViewModel::refreshCatalogs,
@@ -297,7 +321,7 @@ fun StreamVaultApp(appContainer: AppContainer) {
 
                     composable(TopLevelTab.TV.route) {
                         TvShowsScreen(
-                            hasApiKey = activeApiKey.isNotBlank(),
+                            hasApiKey = tmdbConnection.isConfigured,
                             tvState = tvState,
                             onOpenSettings = { showSettingsDialog = true },
                             onRetry = homeViewModel::refreshCatalogs,
@@ -365,8 +389,6 @@ fun StreamVaultApp(appContainer: AppContainer) {
                         val episodesState by detailViewModel.episodesState.collectAsStateWithLifecycle()
                         val selectedSeason by detailViewModel.selectedSeason.collectAsStateWithLifecycle()
                         val selectedEpisode by detailViewModel.selectedEpisode.collectAsStateWithLifecycle()
-                        val isPlayerActive by detailViewModel.isPlayerActive.collectAsStateWithLifecycle()
-                        val selectedServer by detailViewModel.selectedServer.collectAsStateWithLifecycle()
                         val isInWatchlist by detailViewModel.isInWatchlist.collectAsStateWithLifecycle()
                         val detailDownloads by detailViewModel.allDownloads.collectAsStateWithLifecycle()
 
@@ -376,15 +398,20 @@ fun StreamVaultApp(appContainer: AppContainer) {
                             episodesState = episodesState,
                             selectedSeason = selectedSeason,
                             selectedEpisode = selectedEpisode,
-                            isPlayerActive = isPlayerActive,
-                            selectedServer = selectedServer,
                             isInWatchlist = isInWatchlist,
                             downloads = detailDownloads,
                             onBack = { navController.popBackStack() },
                             onRetry = detailViewModel::loadDetail,
                             onOpenSettings = { showSettingsDialog = true },
-                            onActivatePlayer = detailViewModel::activatePlayer,
-                            onSelectServer = detailViewModel::switchServer,
+                            onPlayStream = { title, season, episode ->
+                                navigateToPlayer(
+                                    mediaType = mediaType,
+                                    tmdbId = tmdbId,
+                                    title = title,
+                                    season = season,
+                                    episode = episode
+                                )
+                            },
                             onToggleWatchlist = { detail ->
                                 val wasSaved = isInWatchlist
                                 detailViewModel.toggleWatchlist(detail)
@@ -395,12 +422,65 @@ fun StreamVaultApp(appContainer: AppContainer) {
                                 }
                             },
                             onSelectSeason = detailViewModel::selectSeason,
-                            onSelectEpisodeAndPlay = detailViewModel::selectEpisodeAndPlay,
+                            onSelectEpisodeAndPlay = { title, episodeNum ->
+                                detailViewModel.selectEpisodeAndPlay(episodeNum)
+                                navigateToPlayer(
+                                    mediaType = mediaType,
+                                    tmdbId = tmdbId,
+                                    title = title,
+                                    season = selectedSeason,
+                                    episode = episodeNum
+                                )
+                            },
                             onRequestDownload = { target -> activeDownloadTarget = target },
+                            onRequestBulkDownload = { bulkTarget -> activeBulkDownloadTarget = bulkTarget },
                             onPlayOffline = { entity -> activeOfflinePlayback = entity },
                             onNavigateToSimilar = { item ->
                                 navigateToDetail(item.resolvedMediaType(mediaType), item.id)
                             }
+                        )
+                    }
+
+                    composable(
+                        route = "player/{mediaType}/{tmdbId}?season={season}&episode={episode}&title={title}",
+                        arguments = listOf(
+                            navArgument("mediaType") { type = NavType.StringType },
+                            navArgument("tmdbId") { type = NavType.IntType },
+                            navArgument("season") {
+                                type = NavType.IntType
+                                defaultValue = 1
+                            },
+                            navArgument("episode") {
+                                type = NavType.IntType
+                                defaultValue = 1
+                            },
+                            navArgument("title") {
+                                type = NavType.StringType
+                                defaultValue = ""
+                            }
+                        )
+                    ) { entry ->
+                        val mediaType = entry.arguments?.getString("mediaType") ?: "movie"
+                        val tmdbId = entry.arguments?.getInt("tmdbId") ?: 0
+                        val season = entry.arguments?.getInt("season") ?: 1
+                        val episode = entry.arguments?.getInt("episode") ?: 1
+                        val title = entry.arguments?.getString("title").orEmpty()
+                        val preferredServer by appContainer.settingsDataStore.preferredServerFlow
+                            .collectAsStateWithLifecycle(initialValue = StreamServer.VIDLINK)
+
+                        StreamPlayerScreen(
+                            mediaType = mediaType,
+                            tmdbId = tmdbId,
+                            season = season,
+                            episode = episode,
+                            title = title,
+                            selectedServer = preferredServer,
+                            onSelectServer = { server ->
+                                coroutineScope.launch {
+                                    appContainer.settingsDataStore.savePreferredServer(server)
+                                }
+                            },
+                            onBack = { navController.popBackStack() }
                         )
                     }
                 }
@@ -410,18 +490,33 @@ fun StreamVaultApp(appContainer: AppContainer) {
 
     if (showSettingsDialog) {
         StreamVaultSettingsDialog(
-            currentKey = activeApiKey,
-            isUsingLocalOverride = isUsingLocalKey,
+            connection = tmdbConnection,
+            onSaveProxyUrl = { url ->
+                homeViewModel.saveProxyUrl(url) { saved ->
+                    coroutineScope.launch {
+                        snackbarHostState.showSnackbar(
+                            if (saved) "TMDB keyless proxy URL saved"
+                            else "Invalid proxy URL — enter a valid https:// address"
+                        )
+                    }
+                }
+            },
+            onClearProxyUrl = {
+                homeViewModel.clearProxyUrl()
+                coroutineScope.launch {
+                    snackbarHostState.showSnackbar("Cleared local proxy URL override")
+                }
+            },
             onSaveApiKey = { key ->
                 homeViewModel.saveApiKey(key)
                 coroutineScope.launch {
-                    snackbarHostState.showSnackbar("TMDB API key saved")
+                    snackbarHostState.showSnackbar("Personal TMDB API key saved locally on device")
                 }
             },
             onClearApiKey = {
                 homeViewModel.clearSavedApiKey()
                 coroutineScope.launch {
-                    snackbarHostState.showSnackbar("Saved API key cleared")
+                    snackbarHostState.showSnackbar("Cleared local TMDB API key")
                 }
             },
             adMobSettings = adMobSettings,
@@ -467,7 +562,7 @@ fun StreamVaultApp(appContainer: AppContainer) {
                     customHeaders = headers
                 )
                 coroutineScope.launch {
-                    snackbarHostState.showSnackbar("Downloading $titleOverride to internal storage…")
+                    snackbarHostState.showSnackbar("Queued $titleOverride in Android DownloadManager…")
                 }
             },
             onPauseDownload = downloadsViewModel::pauseDownload,
@@ -475,6 +570,25 @@ fun StreamVaultApp(appContainer: AppContainer) {
             onDeleteDownload = downloadsViewModel::deleteDownload,
             onPlayOffline = { entity -> activeOfflinePlayback = entity },
             onDismiss = { activeDownloadTarget = null }
+        )
+    }
+
+    activeBulkDownloadTarget?.let { bulkTarget ->
+        BulkDownloadDialog(
+            target = bulkTarget,
+            downloads = downloads,
+            initialCustomHeaders = lastCustomHeaders,
+            headerPresets = headerPresets,
+            onDeleteHeaderPreset = downloadsViewModel::deleteHeaderPreset,
+            onStartBulkDownloads = { requests, headers ->
+                val count = downloadsViewModel.startBulkDownloads(requests, headers)
+                coroutineScope.launch {
+                    snackbarHostState.showSnackbar(
+                        "Queued $count ${if (count == 1) "episode" else "episodes"} via Android DownloadManager"
+                    )
+                }
+            },
+            onDismiss = { activeBulkDownloadTarget = null }
         )
     }
 

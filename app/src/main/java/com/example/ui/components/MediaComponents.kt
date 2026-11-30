@@ -162,7 +162,7 @@ fun StreamVaultTopBar(
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Filled.PlayArrow,
-                                contentDescription = "StreamVault logo",
+                                contentDescription = "SVTV logo",
                                 tint = AppleObsidian,
                                 modifier = Modifier.size(18.dp)
                             )
@@ -956,13 +956,13 @@ fun ApiKeyOnboardingCard(
             }
 
             Text(
-                text = "Connect Your TMDB Catalog",
+                text = "Connect TMDB Without Keys in APK",
                 style = MaterialTheme.typography.headlineMedium,
                 color = AppleTextPrimary
             )
 
             Text(
-                text = "Add your TMDB v3 API key in Settings to unlock live movies, TV series, cast, and episode guides. Up Next and Offline MP4 Downloads are ready anytime.",
+                text = "No TMDB key is compiled into SVTV. Point Settings to your backend proxy URL (tmdb-proxy/) or enter a personal TMDB key stored only on this device.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = AppleTextSecondary
             )
@@ -980,7 +980,7 @@ fun ApiKeyOnboardingCard(
             ) {
                 Icon(imageVector = Icons.Filled.Key, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Enter TMDB API Key", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                Text("Configure TMDB Connection", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
             }
         }
     }

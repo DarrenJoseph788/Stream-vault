@@ -45,6 +45,7 @@ fun HomeScreen(
     onOpenSettings: () -> Unit,
     onRetry: () -> Unit,
     onItemClick: (TmdbMediaItem) -> Unit,
+    onWatchNow: (TmdbMediaItem) -> Unit,
     onToggleWatchlist: (TmdbMediaItem, Boolean) -> Unit,
     onRequestDownload: (DownloadTarget) -> Unit,
     modifier: Modifier = Modifier
@@ -97,7 +98,7 @@ fun HomeScreen(
                         HeroBanner(
                             items = heroSlides,
                             watchlistKeys = watchlistKeys,
-                            onWatchNow = onItemClick,
+                            onWatchNow = onWatchNow,
                             onToggleWatchlist = onToggleWatchlist,
                             onDownloadClick = { hero ->
                                 onRequestDownload(

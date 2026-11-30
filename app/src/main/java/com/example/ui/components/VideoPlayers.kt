@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import android.annotation.SuppressLint
+import android.content.pm.ActivityInfo
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.PermissionRequest
@@ -9,6 +10,8 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.annotation.OptIn
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -53,6 +56,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
@@ -68,6 +76,39 @@ import com.example.ui.theme.AppleObsidian
 import com.example.ui.theme.ApplePureWhite
 import com.example.ui.theme.AppleTextPrimary
 import com.example.ui.theme.AppleTextSecondary
+
+private const val DISABLE_AUTO_MUTE_JS = """
+(function() {
+  function unmuteMediaElement(el) {
+    if (!el || (el.dataset && el.dataset.svtvUnmuted === '1')) return;
+    if (el.dataset) el.dataset.svtvUnmuted = '1';
+    try {
+      el.muted = false;
+      el.defaultMuted = false;
+      el.removeAttribute('muted');
+      if (el.volume === 0) el.volume = 1.0;
+    } catch (e) {}
+  }
+  function scanMedia() {
+    var nodes = document.querySelectorAll('video, audio');
+    for (var i = 0; i < nodes.length; i++) {
+      unmuteMediaElement(nodes[i]);
+    }
+  }
+  scanMedia();
+  if (!window.__svtvUnmuteObserver && typeof MutationObserver !== 'undefined') {
+    window.__svtvUnmuteObserver = new MutationObserver(function() {
+      scanMedia();
+    });
+    if (document.documentElement) {
+      window.__svtvUnmuteObserver.observe(document.documentElement, {
+        childList: true,
+        subtree: true
+      });
+    }
+  }
+})();
+"""
 
 @Composable
 fun EmbeddedStreamPlayer(
@@ -229,7 +270,7 @@ fun EmbeddedStreamPlayer(
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun EmbedWebViewBox(
+fun EmbedWebViewBox(
     url: String,
     modifier: Modifier = Modifier
 ) {
@@ -250,7 +291,12 @@ private fun EmbedWebViewBox(
                     settings.loadWithOverviewMode = true
                     settings.useWideViewPort = true
                     settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                    webViewClient = WebViewClient()
+                    webViewClient = object : WebViewClient() {
+                        override fun onPageFinished(view: WebView?, url: String?) {
+                            super.onPageFinished(view, url)
+                            view?.evaluateJavascript(DISABLE_AUTO_MUTE_JS, null)
+                        }
+                    }
                     webChromeClient = object : WebChromeClient() {
                         override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
                             customView = view
@@ -305,12 +351,43 @@ fun OfflineMediaPlayer(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val exoPlayer = remember(fileUri) {
-        ExoPlayer.Builder(context).build().apply {
-            setMediaItem(MediaItem.fromUri(fileUri))
-            prepare()
-            playWhenReady = true
+    val activity = LocalActivity.current
+
+    BackHandler(onBack = onClose)
+
+    DisposableEffect(activity) {
+        val prevOrientation = activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        if (activity != null) {
+            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            val window = activity.window
+            val controller = WindowCompat.getInsetsController(window, window.decorView)
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
         }
+        onDispose {
+            if (activity != null) {
+                val window = activity.window
+                WindowCompat.getInsetsController(window, window.decorView)
+                    .show(WindowInsetsCompat.Type.systemBars())
+                activity.requestedOrientation = prevOrientation
+            }
+        }
+    }
+
+    val exoPlayer = remember(fileUri) {
+        val audioAttributes = AudioAttributes.Builder()
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .setUsage(C.USAGE_MEDIA)
+            .build()
+        ExoPlayer.Builder(context)
+            .setAudioAttributes(audioAttributes, true)
+            .build()
+            .apply {
+                volume = 1.0f
+                setMediaItem(MediaItem.fromUri(fileUri))
+                prepare()
+                playWhenReady = true
+            }
     }
 
     DisposableEffect(exoPlayer) {
@@ -332,7 +409,7 @@ fun OfflineMediaPlayer(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {

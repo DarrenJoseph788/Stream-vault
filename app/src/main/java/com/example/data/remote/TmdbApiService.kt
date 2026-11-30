@@ -12,37 +12,37 @@ interface TmdbApiService {
 
     @GET("trending/all/week")
     suspend fun getTrendingAll(
-        @Query("api_key") apiKey: String,
+        @Query("api_key") apiKey: String? = null,
         @Query("page") page: Int = 1
     ): TmdbPagedResponse<TmdbMediaItem>
 
     @GET("movie/popular")
     suspend fun getPopularMovies(
-        @Query("api_key") apiKey: String,
+        @Query("api_key") apiKey: String? = null,
         @Query("page") page: Int = 1
     ): TmdbPagedResponse<TmdbMediaItem>
 
     @GET("movie/top_rated")
     suspend fun getTopRatedMovies(
-        @Query("api_key") apiKey: String,
+        @Query("api_key") apiKey: String? = null,
         @Query("page") page: Int = 1
     ): TmdbPagedResponse<TmdbMediaItem>
 
     @GET("tv/popular")
     suspend fun getPopularTv(
-        @Query("api_key") apiKey: String,
+        @Query("api_key") apiKey: String? = null,
         @Query("page") page: Int = 1
     ): TmdbPagedResponse<TmdbMediaItem>
 
     @GET("tv/top_rated")
     suspend fun getTopRatedTv(
-        @Query("api_key") apiKey: String,
+        @Query("api_key") apiKey: String? = null,
         @Query("page") page: Int = 1
     ): TmdbPagedResponse<TmdbMediaItem>
 
     @GET("discover/movie")
     suspend fun discoverMoviesByGenre(
-        @Query("api_key") apiKey: String,
+        @Query("api_key") apiKey: String? = null,
         @Query("with_genres") genreId: String,
         @Query("sort_by") sortBy: String = "popularity.desc",
         @Query("page") page: Int = 1
@@ -50,7 +50,7 @@ interface TmdbApiService {
 
     @GET("discover/tv")
     suspend fun discoverTvByGenre(
-        @Query("api_key") apiKey: String,
+        @Query("api_key") apiKey: String? = null,
         @Query("with_genres") genreId: String,
         @Query("sort_by") sortBy: String = "popularity.desc",
         @Query("page") page: Int = 1
@@ -58,7 +58,7 @@ interface TmdbApiService {
 
     @GET("search/multi")
     suspend fun searchMulti(
-        @Query("api_key") apiKey: String,
+        @Query("api_key") apiKey: String? = null,
         @Query("query") query: String,
         @Query("include_adult") includeAdult: Boolean = false,
         @Query("page") page: Int = 1
@@ -67,14 +67,14 @@ interface TmdbApiService {
     @GET("movie/{movie_id}")
     suspend fun getMovieDetail(
         @Path("movie_id") movieId: Int,
-        @Query("api_key") apiKey: String,
+        @Query("api_key") apiKey: String? = null,
         @Query("append_to_response") append: String = "credits,similar"
     ): TmdbMediaDetail
 
     @GET("tv/{tv_id}")
     suspend fun getTvDetail(
         @Path("tv_id") tvId: Int,
-        @Query("api_key") apiKey: String,
+        @Query("api_key") apiKey: String? = null,
         @Query("append_to_response") append: String = "credits,similar"
     ): TmdbMediaDetail
 
@@ -82,6 +82,6 @@ interface TmdbApiService {
     suspend fun getTvSeasonDetail(
         @Path("tv_id") tvId: Int,
         @Path("season_number") seasonNumber: Int,
-        @Query("api_key") apiKey: String
+        @Query("api_key") apiKey: String? = null
     ): TmdbSeasonDetail
 }

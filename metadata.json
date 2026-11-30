@@ -1,6 +1,6 @@
 {
-  "name": "StreamVault",
-  "description": "A sleek cinema streaming and offline download Android app powered by TMDB with embedded player, TV season/episode selector, watchlist, and local MP4 caching.",
+  "name": "SVTV",
+  "description": "SVTV is a sleek cinema streaming and offline download Android app powered by TMDB with landscape streaming player, bulk TV season/episode downloads via Android DownloadManager, watchlist, and offline Media3 playback.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

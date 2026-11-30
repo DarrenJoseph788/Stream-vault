@@ -58,16 +58,16 @@ class DetailViewModel(
 
     fun loadDetail() {
         viewModelScope.launch {
-            val apiKey = settingsDataStore.savedApiKeyFlow.first()
-            if (apiKey.isBlank()) {
+            val connection = settingsDataStore.tmdbConnectionFlow.first()
+            if (!connection.isConfigured) {
                 _detailState.value = UiState.Error(
-                    "TMDB API key is not configured.",
+                    "TMDB proxy URL or personal API key is not configured.",
                     isAuthError = true
                 )
                 return@launch
             }
             _detailState.value = UiState.Loading
-            mediaRepository.fetchMediaDetail(apiKey, mediaType, tmdbId).fold(
+            mediaRepository.fetchMediaDetail(connection, mediaType, tmdbId).fold(
                 onSuccess = { detail ->
                     _detailState.value = UiState.Success(detail)
                     if (mediaType == "tv") {
@@ -92,10 +92,10 @@ class DetailViewModel(
         _selectedSeason.value = seasonNumber
         _selectedEpisode.value = 1
         viewModelScope.launch {
-            val apiKey = settingsDataStore.savedApiKeyFlow.first()
-            if (apiKey.isBlank()) return@launch
+            val connection = settingsDataStore.tmdbConnectionFlow.first()
+            if (!connection.isConfigured) return@launch
             _episodesState.value = UiState.Loading
-            mediaRepository.fetchSeasonEpisodes(apiKey, tmdbId, seasonNumber).fold(
+            mediaRepository.fetchSeasonEpisodes(connection, tmdbId, seasonNumber).fold(
                 onSuccess = { season ->
                     _episodesState.value = UiState.Success(season.episodes)
                 },

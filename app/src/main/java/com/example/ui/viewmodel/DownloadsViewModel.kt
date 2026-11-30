@@ -65,6 +65,16 @@ class DownloadsViewModel(
         )
     }
 
+    fun startBulkDownloads(
+        requests: List<DownloadRequest>,
+        customHeaders: CustomHeaderConfig
+    ): Int {
+        viewModelScope.launch {
+            settingsDataStore.saveCustomHeadersAndPreset(customHeaders)
+        }
+        return downloadRepository.startBulkDownloads(requests)
+    }
+
     fun deleteHeaderPreset(presetId: String) {
         viewModelScope.launch {
             settingsDataStore.deleteHeaderPreset(presetId)
@@ -74,6 +84,8 @@ class DownloadsViewModel(
     fun pauseDownload(id: String) = downloadRepository.pauseDownload(id)
 
     fun resumeDownload(id: String) = downloadRepository.resumeDownload(id)
+
+    fun retryDownload(id: String) = downloadRepository.retryDownload(id)
 
     fun deleteDownload(id: String) = downloadRepository.deleteDownload(id)
 

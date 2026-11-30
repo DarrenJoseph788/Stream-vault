@@ -63,7 +63,8 @@ data class DownloadEntity(
     val totalBytes: Long = 0L,
     val status: String = DownloadStatus.QUEUED.name,
     val errorMessage: String? = null,
-    val downloadedAt: Long = System.currentTimeMillis()
+    val downloadedAt: Long = System.currentTimeMillis(),
+    val systemDownloadId: Long = -1L
 ) {
     val downloadStatus: DownloadStatus
         get() = DownloadStatus.entries.firstOrNull { it.name == status } ?: DownloadStatus.QUEUED

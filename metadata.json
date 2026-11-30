@@ -1,0 +1,6 @@
+{
+  "name": "StreamVault",
+  "description": "A sleek cinema streaming and offline download Android app powered by TMDB with embedded player, TV season/episode selector, watchlist, and local MP4 caching.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

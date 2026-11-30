@@ -1,0 +1,101 @@
+package com.example.data.local
+
+import androidx.room.Entity
+import androidx.room.PrimaryKey
+import com.example.data.model.TmdbMediaItem
+
+@Entity(tableName = "watchlist")
+data class WatchlistEntity(
+    @PrimaryKey val uniqueKey: String,
+    val tmdbId: Int,
+    val mediaType: String,
+    val title: String,
+    val posterPath: String?,
+    val backdropPath: String?,
+    val overview: String,
+    val voteAverage: Double,
+    val releaseYear: String,
+    val addedAt: Long = System.currentTimeMillis()
+) {
+    fun toMediaItem(): TmdbMediaItem = TmdbMediaItem(
+        id = tmdbId,
+        title = if (mediaType == "movie") title else null,
+        name = if (mediaType == "tv") title else null,
+        overview = overview,
+        posterPath = posterPath,
+        backdropPath = backdropPath,
+        releaseDate = if (mediaType == "movie") releaseYear else null,
+        firstAirDate = if (mediaType == "tv") releaseYear else null,
+        voteAverage = voteAverage,
+        mediaType = mediaType
+    )
+
+    companion object {
+        fun keyFor(mediaType: String, tmdbId: Int): String = "${mediaType}_$tmdbId"
+    }
+}
+
+enum class DownloadStatus {
+    QUEUED,
+    DOWNLOADING,
+    PAUSED,
+    COMPLETED,
+    FAILED
+}
+
+@Entity(tableName = "downloads")
+data class DownloadEntity(
+    @PrimaryKey val id: String,
+    val tmdbId: Int,
+    val mediaType: String,
+    val title: String,
+    val posterPath: String?,
+    val backdropPath: String?,
+    val season: Int? = null,
+    val episode: Int? = null,
+    val episodeTitle: String? = null,
+    val quality: String,
+    val sourceUrl: String,
+    val headersJson: String = "",
+    val localFilePath: String,
+    val fileUri: String,
+    val downloadedBytes: Long = 0L,
+    val totalBytes: Long = 0L,
+    val status: String = DownloadStatus.QUEUED.name,
+    val errorMessage: String? = null,
+    val downloadedAt: Long = System.currentTimeMillis()
+) {
+    val downloadStatus: DownloadStatus
+        get() = DownloadStatus.entries.firstOrNull { it.name == status } ?: DownloadStatus.QUEUED
+
+    val progressFraction: Float
+        get() = when {
+            downloadStatus == DownloadStatus.COMPLETED -> 1f
+            totalBytes > 0L -> (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+            else -> 0f
+        }
+
+    val progressPercent: Int
+        get() = (progressFraction * 100).toInt()
+
+    val posterUrl: String?
+        get() = posterPath?.let { "https://image.tmdb.org/t/p/w500$it" }
+
+    val displaySubtitle: String
+        get() = if (mediaType == "tv" && season != null && episode != null) {
+            val epPart = episodeTitle?.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
+            "S${season.toString().padStart(2, '0')}E${episode.toString().padStart(2, '0')}$epPart"
+        } else {
+            "Movie · $quality"
+        }
+
+    companion object {
+        fun buildId(mediaType: String, tmdbId: Int, season: Int? = null, episode: Int? = null): String {
+            return if (mediaType == "tv" && season != null && episode != null) {
+                "tv_${tmdbId}_s${season}_e${episode}"
+            } else {
+                "${mediaType}_${tmdbId}"
+            }
+        }
+    }
+}

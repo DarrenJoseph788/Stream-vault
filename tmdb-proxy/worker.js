@@ -29,18 +29,35 @@ export default {
       return Response.json({ error: "Method not allowed" }, { status: 405 });
     }
 
-    const tmdbApiKey = (env.TMDB_API_KEY || "").trim();
-    if (!tmdbApiKey) {
+    const tmdbCredential = (env.TMDB_API_KEY || "").trim();
+    const incomingUrl = new URL(request.url);
+    const normalizedPath =
+      incomingUrl.pathname
+        .replace(/^\/3(?=\/|$)/, "")
+        .replace(/\/+$/, "") || "/";
+
+    if (normalizedPath === "/" || normalizedPath === "/health") {
+      return Response.json(
+        {
+          ok: tmdbCredential.length > 0,
+          service: "svtv-tmdb-proxy",
+          tmdbKeyConfigured: tmdbCredential.length > 0,
+          authMode: tmdbCredential.includes(".") ? "v4_bearer" : "v3_api_key",
+          testEndpoint: `${incomingUrl.origin}/trending/all/week`
+        },
+        {
+          status: tmdbCredential.length > 0 ? 200 : 500,
+          headers: { "Access-Control-Allow-Origin": "*" }
+        }
+      );
+    }
+
+    if (!tmdbCredential) {
       return Response.json(
         { error: "TMDB_API_KEY secret is not configured on proxy worker." },
         { status: 500 }
       );
     }
-
-    const incomingUrl = new URL(request.url);
-    const normalizedPath = incomingUrl.pathname
-      .replace(/^\/3(?=\/|$)/, "")
-      .replace(/\/+$/, "") || "/";
 
     const isAllowed = ALLOWED_TMDB_PATHS.some((pattern) =>
       pattern.test(normalizedPath)
@@ -58,10 +75,16 @@ export default {
         upstreamUrl.searchParams.set(key, value);
       }
     }
-    upstreamUrl.searchParams.set("api_key", tmdbApiKey);
+
+    const upstreamHeaders = { Accept: "application/json" };
+    if (tmdbCredential.includes(".") || tmdbCredential.length > 40) {
+      upstreamHeaders["Authorization"] = `Bearer ${tmdbCredential}`;
+    } else {
+      upstreamUrl.searchParams.set("api_key", tmdbCredential);
+    }
 
     const upstreamResponse = await fetch(upstreamUrl.toString(), {
-      headers: { Accept: "application/json" },
+      headers: upstreamHeaders,
       cf: { cacheTtl: 300, cacheEverything: true }
     });
 

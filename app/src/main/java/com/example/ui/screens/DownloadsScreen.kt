@@ -30,7 +30,6 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Security
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.outlined.DownloadForOffline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -61,7 +60,6 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.local.DownloadEntity
 import com.example.data.local.DownloadStatus
-import com.example.data.model.CustomHeaderConfig
 import com.example.ui.components.EmptyStateView
 import com.example.ui.theme.AppleBlue
 import com.example.ui.theme.AppleCardSurface
@@ -119,7 +117,7 @@ fun DownloadsScreen(
                     color = AppleTextPrimary
                 )
                 Text(
-                    text = "Android DownloadManager · Downloads/SVTV/",
+                    text = "Android DownloadManager · Movies/SVTV/",
                     style = MaterialTheme.typography.bodyMedium,
                     color = AppleTextSecondary
                 )
@@ -205,7 +203,7 @@ fun DownloadsScreen(
             EmptyStateView(
                 icon = Icons.Outlined.DownloadForOffline,
                 title = "No Offline Downloads",
-                subtitle = "Tap Test MP4 above to try a direct download immediately, or tap Download on any movie or episode with a direct .mp4 URL.",
+                subtitle = "Tap Test MP4 above to try a sample download immediately, or tap Download on any available movie or TV episode.",
                 actionLabel = "Test Sample MP4",
                 onAction = onTestSampleMp4
             )
@@ -278,7 +276,7 @@ fun DownloadsScreen(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = "Downloads are queued through Android's native DownloadManager with optional Referer, User-Agent, and extra headers, saving to Downloads/SVTV/ for offline Media3 playback.",
+                                text = "Downloads resolve automatically and are queued via Android's native DownloadManager to Movies/SVTV/ for offline Media3 playback.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = AppleTextSecondary
                             )
@@ -418,10 +416,6 @@ private fun DownloadItemCard(
     onResume: () -> Unit,
     onDelete: () -> Unit
 ) {
-    val headerConfig = remember(item.headersJson) {
-        CustomHeaderConfig.fromJsonString(item.headersJson)
-    }
-
     Surface(
         color = AppleModalSurface,
         shape = RoundedCornerShape(20.dp),
@@ -541,26 +535,30 @@ private fun DownloadItemCard(
                         )
                     }
 
-                    if (!headerConfig.isEmpty) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Tune,
-                                contentDescription = null,
-                                tint = AppleBlue,
-                                modifier = Modifier.size(12.dp)
-                            )
-                            Text(
-                                text = "Headers: ${headerConfig.summaryLabel()}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = AppleBlue,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                    val fileNameLabel = remember(item.localFilePath, item.title, item.releaseYear, item.quality, item.season, item.episode) {
+                        val existingFileName = item.localFilePath.substringAfterLast('/', "").trim()
+                        if (existingFileName.endsWith(".mp4", ignoreCase = true)) {
+                            existingFileName
+                        } else {
+                            com.example.ui.util.DownloadFilenameFormatter.format(
+                                mediaType = item.mediaType,
+                                title = item.title,
+                                releaseYear = item.releaseYear,
+                                season = item.season,
+                                episode = item.episode,
+                                quality = com.example.data.model.DownloadQuality.entries
+                                    .firstOrNull { it.label == item.quality }
+                                    ?: com.example.data.model.DownloadQuality.HD_720
                             )
                         }
                     }
+                    Text(
+                        text = "Movies/SVTV/$fileNameLabel",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = AppleTextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
 
                 IconButton(
@@ -714,7 +712,7 @@ private fun PhoneStorageAccessCard(
                     text = if (hasStorageAccess) {
                         "Folder: $grantedFolderLabel"
                     } else {
-                        "Tap Allow Access to grant SVTV permission to your phone's Downloads folder."
+                        "Tap Allow Access to grant SVTV permission to your phone's Movies folder."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = AppleTextSecondary,

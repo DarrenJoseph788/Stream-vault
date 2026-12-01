@@ -1,14 +1,12 @@
 package com.example.ui.components
 
 import android.app.Activity
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,37 +14,28 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Link
-import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Science
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.InputChip
-import androidx.compose.material3.InputChipDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -56,6 +45,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -69,6 +59,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -79,10 +70,9 @@ import com.example.data.local.DownloadStatus
 import com.example.data.model.AdMobSettings
 import com.example.data.model.BannerVisibilityState
 import com.example.data.model.CustomHeaderConfig
-import com.example.data.model.CustomHeaderPreset
 import com.example.data.model.DownloadQuality
 import com.example.data.model.InterstitialLoadState
-import com.example.data.model.SampleStreamCatalog
+import com.example.data.remote.StreamResolutionResult
 import com.example.ui.theme.AppleBlue
 import com.example.ui.theme.AppleCardSurface
 import com.example.ui.theme.AppleElevated
@@ -96,12 +86,14 @@ import com.example.ui.theme.ApplePureWhite
 import com.example.ui.theme.AppleRed
 import com.example.ui.theme.AppleTextPrimary
 import com.example.ui.theme.AppleTextSecondary
+import com.example.ui.util.DownloadFilenameFormatter
 import com.example.ui.util.formatBytes
 
 data class DownloadTarget(
     val tmdbId: Int,
     val mediaType: String,
     val title: String,
+    val releaseYear: String = "",
     val posterPath: String?,
     val backdropPath: String?,
     val season: Int? = null,
@@ -513,48 +505,58 @@ fun StreamVaultSettingsDialog(
     }
 }
 
+private sealed interface ResolutionUiState {
+    data object Resolving : ResolutionUiState
+    data class Available(
+        val url: String,
+        val headers: CustomHeaderConfig,
+        val sourceLabel: String
+    ) : ResolutionUiState
+
+    data class Unavailable(val message: String) : ResolutionUiState
+}
+
 @Composable
 fun DownloadOptionsDialog(
     target: DownloadTarget,
     existingDownload: DownloadEntity?,
-    initialCustomHeaders: CustomHeaderConfig,
-    headerPresets: List<CustomHeaderPreset>,
-    onDeleteHeaderPreset: (String) -> Unit,
-    onStartDownload: (titleOverride: String, quality: DownloadQuality, streamUrl: String, headers: CustomHeaderConfig) -> Unit,
+    resolveStream: suspend (DownloadTarget, DownloadQuality) -> StreamResolutionResult,
+    onStartDownload: (quality: DownloadQuality, resolvedUrl: String, resolvedHeaders: CustomHeaderConfig) -> Unit,
     onPauseDownload: (String) -> Unit,
     onResumeDownload: (String) -> Unit,
     onDeleteDownload: (String) -> Unit,
     onPlayOffline: (DownloadEntity) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var displayTitle by remember(target.title) { mutableStateOf(target.title) }
     var selectedQuality by remember { mutableStateOf(DownloadQuality.HD_720) }
-    var streamUrl by remember(existingDownload?.sourceUrl, target.initialStreamUrl) {
-        mutableStateOf(
-            existingDownload?.sourceUrl?.takeIf { it.isNotBlank() }
-                ?: target.initialStreamUrl
-        )
+    var resolutionState by remember(target.downloadId) {
+        mutableStateOf<ResolutionUiState>(ResolutionUiState.Resolving)
     }
 
-    val restoredHeaders = remember(existingDownload?.headersJson, initialCustomHeaders) {
-        if (!existingDownload?.headersJson.isNullOrBlank()) {
-            CustomHeaderConfig.fromJsonString(existingDownload?.headersJson)
-        } else {
-            initialCustomHeaders
+    LaunchedEffect(target, selectedQuality) {
+        resolutionState = ResolutionUiState.Resolving
+        resolutionState = when (val result = resolveStream(target, selectedQuality)) {
+            is StreamResolutionResult.Available -> ResolutionUiState.Available(
+                url = result.url,
+                headers = result.headers,
+                sourceLabel = result.sourceLabel
+            )
+            is StreamResolutionResult.Unavailable -> ResolutionUiState.Unavailable(
+                message = result.reason
+            )
         }
     }
 
-    var headersExpanded by remember { mutableStateOf(!restoredHeaders.isEmpty) }
-    var referer by remember(restoredHeaders) { mutableStateOf(restoredHeaders.referer) }
-    var userAgent by remember(restoredHeaders) { mutableStateOf(restoredHeaders.userAgent) }
-    var extraHeaders by remember(restoredHeaders) { mutableStateOf(restoredHeaders.extraHeadersRaw) }
-
-    val currentHeadersConfig = CustomHeaderConfig(
-        referer = referer,
-        userAgent = userAgent,
-        extraHeadersRaw = extraHeaders
-    )
-    val activeHeaderCount = currentHeadersConfig.toHeaderMap().size
+    val plannedFileName = remember(target, selectedQuality) {
+        DownloadFilenameFormatter.format(
+            mediaType = target.mediaType,
+            title = target.title,
+            releaseYear = target.releaseYear,
+            season = target.season,
+            episode = target.episode,
+            quality = selectedQuality
+        )
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -587,7 +589,7 @@ fun DownloadOptionsDialog(
                         if (target.posterPath != null) {
                             AsyncImage(
                                 model = "https://image.tmdb.org/t/p/w500${target.posterPath}",
-                                contentDescription = displayTitle,
+                                contentDescription = target.title,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier
                                     .size(width = 48.dp, height = 68.dp)
@@ -603,13 +605,23 @@ fun DownloadOptionsDialog(
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = displayTitle.ifBlank { "Custom MP4 Stream" },
+                                text = target.title.ifBlank { "SVTV Download" },
                                 style = MaterialTheme.typography.titleLarge,
-                                color = AppleTextPrimary
+                                color = AppleTextPrimary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
                             )
                             if (target.mediaType == "tv" && target.season != null && target.episode != null) {
                                 Text(
                                     text = "Season ${target.season} · Episode ${target.episode}${target.episodeTitle?.let { " — $it" }.orEmpty()}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = AppleTextSecondary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            } else if (target.releaseYear.isNotBlank() && target.releaseYear != "—") {
+                                Text(
+                                    text = target.releaseYear,
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = AppleTextSecondary
                                 )
@@ -672,251 +684,93 @@ fun DownloadOptionsDialog(
                     }
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Direct Stream / MP4 URL",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = AppleTextPrimary
-                    )
-
-                    FilledTestSampleButton(
-                        onClick = {
-                            streamUrl = SampleStreamCatalog.DEFAULT_SAMPLE_MP4
-                            if (displayTitle.isBlank()) {
-                                displayTitle = "For Bigger Blazes (Sample)"
-                            }
-                            selectedQuality = DownloadQuality.HD_720
-                        }
-                    )
-                }
-
-                OutlinedTextField(
-                    value = streamUrl,
-                    onValueChange = { streamUrl = it },
-                    placeholder = { Text("https://example.com/video.mp4") },
-                    leadingIcon = {
-                        Icon(Icons.Filled.Link, contentDescription = null, tint = AppleTextSecondary)
-                    },
-                    trailingIcon = if (streamUrl.isNotEmpty()) {
-                        {
-                            IconButton(onClick = { streamUrl = "" }) {
-                                Icon(Icons.Filled.Close, contentDescription = "Clear URL", tint = AppleTextSecondary)
-                            }
-                        }
-                    } else null,
-                    singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = ApplePureWhite,
-                        unfocusedBorderColor = AppleFrostedBorder,
-                        focusedTextColor = AppleTextPrimary,
-                        unfocusedTextColor = AppleTextPrimary
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("direct_stream_url_input")
-                )
-
-                Text(
-                    text = "Saves via Android DownloadManager to Downloads/SVTV/${target.downloadId}.mp4",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = AppleTextSecondary
-                )
-
-                // Collapsible Custom Headers Section
-                Surface(
-                    color = AppleCardSurface,
-                    shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(
-                        1.dp,
-                        if (activeHeaderCount > 0) AppleBlue.copy(alpha = 0.55f) else AppleHairline
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { headersExpanded = !headersExpanded }
-                                .padding(horizontal = 14.dp, vertical = 12.dp)
-                                .testTag("toggle_custom_headers"),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                when (val res = resolutionState) {
+                    is ResolutionUiState.Resolving -> {
+                        Surface(
+                            color = AppleCardSurface,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, AppleHairline),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
+                                modifier = Modifier.padding(14.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Tune,
-                                    contentDescription = null,
-                                    tint = if (activeHeaderCount > 0) AppleBlue else AppleTextSecondary,
+                                CircularProgressIndicator(
+                                    color = AppleBlue,
+                                    strokeWidth = 2.dp,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Text(
-                                    text = "Custom Headers (Optional)",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = AppleTextPrimary
+                                    text = "Resolving direct media stream…",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = AppleTextSecondary
                                 )
-                                if (activeHeaderCount > 0) {
-                                    Surface(
-                                        color = AppleBlue.copy(alpha = 0.18f),
-                                        shape = CircleShape
-                                    ) {
-                                        Text(
-                                            text = "$activeHeaderCount active",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = AppleBlue,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                        )
-                                    }
+                            }
+                        }
+                    }
+
+                    is ResolutionUiState.Available -> {
+                        Surface(
+                            color = AppleCardSurface,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, AppleMint.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.CheckCircle,
+                                    contentDescription = null,
+                                    tint = AppleMint,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = "${res.sourceLabel} ready",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = AppleMint
+                                    )
+                                    Text(
+                                        text = "Saves to Movies/SVTV/$plannedFileName",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = AppleTextSecondary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                             }
-                            Icon(
-                                imageVector = if (headersExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                                contentDescription = if (headersExpanded) "Collapse headers" else "Expand headers",
-                                tint = AppleTextSecondary
-                            )
                         }
+                    }
 
-                        AnimatedVisibility(visible = headersExpanded) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    is ResolutionUiState.Unavailable -> {
+                        Surface(
+                            color = AppleCardSurface,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, AppleHairline),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("download_unavailable_notice")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                if (headerPresets.isNotEmpty()) {
-                                    Text(
-                                        text = "Recent Header Presets",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = AppleTextSecondary
-                                    )
-                                    LazyRow(
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        contentPadding = PaddingValues(vertical = 2.dp)
-                                    ) {
-                                        items(headerPresets, key = { it.id }) { preset ->
-                                            InputChip(
-                                                selected = currentHeadersConfig == preset.config,
-                                                onClick = {
-                                                    referer = preset.config.referer
-                                                    userAgent = preset.config.userAgent
-                                                    extraHeaders = preset.config.extraHeadersRaw
-                                                },
-                                                label = { Text(preset.label, style = MaterialTheme.typography.labelMedium) },
-                                                trailingIcon = {
-                                                    Icon(
-                                                        imageVector = Icons.Filled.Close,
-                                                        contentDescription = "Remove preset ${preset.label}",
-                                                        modifier = Modifier
-                                                            .size(16.dp)
-                                                            .clickable { onDeleteHeaderPreset(preset.id) }
-                                                    )
-                                                },
-                                                colors = InputChipDefaults.inputChipColors(
-                                                    containerColor = AppleElevated,
-                                                    labelColor = AppleTextPrimary,
-                                                    selectedContainerColor = AppleBlue.copy(alpha = 0.22f),
-                                                    selectedLabelColor = AppleBlue
-                                                )
-                                            )
-                                        }
-                                    }
-                                }
-
-                                OutlinedTextField(
-                                    value = referer,
-                                    onValueChange = { referer = it },
-                                    label = { Text("Referer") },
-                                    placeholder = { Text("https://example.com/") },
-                                    singleLine = true,
-                                    colors = OutlinedTextFieldDefaults.colors(
-                                        focusedBorderColor = AppleBlue,
-                                        unfocusedBorderColor = AppleFrostedBorder,
-                                        focusedTextColor = AppleTextPrimary,
-                                        unfocusedTextColor = AppleTextPrimary,
-                                        focusedLabelColor = AppleBlue,
-                                        unfocusedLabelColor = AppleTextSecondary
-                                    ),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("header_referer_input")
+                                Icon(
+                                    imageVector = Icons.Filled.Info,
+                                    contentDescription = null,
+                                    tint = AppleTextSecondary,
+                                    modifier = Modifier.size(18.dp)
                                 )
-
-                                OutlinedTextField(
-                                    value = userAgent,
-                                    onValueChange = { userAgent = it },
-                                    label = { Text("User-Agent") },
-                                    placeholder = { Text("Mozilla/5.0 ...") },
-                                    singleLine = true,
-                                    colors = OutlinedTextFieldDefaults.colors(
-                                        focusedBorderColor = AppleBlue,
-                                        unfocusedBorderColor = AppleFrostedBorder,
-                                        focusedTextColor = AppleTextPrimary,
-                                        unfocusedTextColor = AppleTextPrimary,
-                                        focusedLabelColor = AppleBlue,
-                                        unfocusedLabelColor = AppleTextSecondary
-                                    ),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("header_user_agent_input")
-                                )
-
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    AssistChip(
-                                        onClick = { userAgent = CustomHeaderConfig.MOBILE_CHROME_UA },
-                                        label = { Text("Mobile UA") },
-                                        colors = AssistChipDefaults.assistChipColors(
-                                            containerColor = AppleElevated,
-                                            labelColor = AppleTextPrimary
-                                        )
-                                    )
-                                    AssistChip(
-                                        onClick = { userAgent = CustomHeaderConfig.DESKTOP_CHROME_UA },
-                                        label = { Text("Desktop UA") },
-                                        colors = AssistChipDefaults.assistChipColors(
-                                            containerColor = AppleElevated,
-                                            labelColor = AppleTextPrimary
-                                        )
-                                    )
-                                    if (!currentHeadersConfig.isEmpty) {
-                                        TextButton(
-                                            onClick = {
-                                                referer = ""
-                                                userAgent = ""
-                                                extraHeaders = ""
-                                            }
-                                        ) {
-                                            Text("Clear", color = AppleRed)
-                                        }
-                                    }
-                                }
-
-                                OutlinedTextField(
-                                    value = extraHeaders,
-                                    onValueChange = { extraHeaders = it },
-                                    label = { Text("Extra Headers (Key: Value per line)") },
-                                    placeholder = { Text("Origin: https://example.com\nCookie: session=abc") },
-                                    minLines = 2,
-                                    maxLines = 4,
-                                    colors = OutlinedTextFieldDefaults.colors(
-                                        focusedBorderColor = AppleBlue,
-                                        unfocusedBorderColor = AppleFrostedBorder,
-                                        focusedTextColor = AppleTextPrimary,
-                                        unfocusedTextColor = AppleTextPrimary,
-                                        focusedLabelColor = AppleBlue,
-                                        unfocusedLabelColor = AppleTextSecondary
-                                    ),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("header_extra_input")
+                                Text(
+                                    text = res.message,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = AppleTextPrimary
                                 )
                             }
                         }
@@ -960,16 +814,19 @@ fun DownloadOptionsDialog(
                         Text("Close", color = AppleTextSecondary)
                     }
                     Spacer(modifier = Modifier.width(10.dp))
+                    val availableState = resolutionState as? ResolutionUiState.Available
                     Button(
                         onClick = {
-                            onStartDownload(
-                                displayTitle.ifBlank { "Custom MP4 Stream" },
-                                selectedQuality,
-                                streamUrl,
-                                currentHeadersConfig
-                            )
+                            if (availableState != null) {
+                                onStartDownload(
+                                    selectedQuality,
+                                    availableState.url,
+                                    availableState.headers
+                                )
+                                onDismiss()
+                            }
                         },
-                        enabled = streamUrl.isNotBlank(),
+                        enabled = availableState != null,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = ApplePureWhite,
                             contentColor = AppleObsidian
@@ -982,41 +839,12 @@ fun DownloadOptionsDialog(
                         Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = if (existingDownload != null) "Re-Download MP4" else "Download MP4",
+                            text = if (existingDownload != null) "Re-Download" else "Download",
                             fontWeight = FontWeight.Bold
                         )
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun FilledTestSampleButton(onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        color = AppleBlue.copy(alpha = 0.16f),
-        shape = CircleShape,
-        border = BorderStroke(1.dp, AppleBlue.copy(alpha = 0.5f)),
-        modifier = Modifier.testTag("test_sample_mp4_button")
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Filled.Science,
-                contentDescription = null,
-                tint = AppleBlue,
-                modifier = Modifier.size(15.dp)
-            )
-            Text(
-                text = "Test Sample MP4",
-                style = MaterialTheme.typography.labelLarge,
-                color = AppleBlue
-            )
         }
     }
 }

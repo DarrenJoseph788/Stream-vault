@@ -169,6 +169,7 @@ fun DetailScreen(
                                         tmdbId = detail.id,
                                         mediaType = mediaType,
                                         title = detail.displayTitle,
+                                        releaseYear = detail.releaseYear,
                                         posterPath = detail.posterPath,
                                         backdropPath = detail.backdropPath,
                                         season = if (mediaType == "tv") selectedSeason else null,
@@ -280,6 +281,7 @@ fun DetailScreen(
                                             tmdbId = detail.id,
                                             mediaType = "tv",
                                             title = detail.displayTitle,
+                                            releaseYear = detail.releaseYear,
                                             posterPath = detail.posterPath,
                                             backdropPath = detail.backdropPath,
                                             season = ep.seasonNumber,
@@ -293,6 +295,7 @@ fun DetailScreen(
                                         BulkDownloadTarget(
                                             tmdbId = detail.id,
                                             title = detail.displayTitle,
+                                            releaseYear = detail.releaseYear,
                                             posterPath = detail.posterPath,
                                             backdropPath = detail.backdropPath,
                                             season = selectedSeason,

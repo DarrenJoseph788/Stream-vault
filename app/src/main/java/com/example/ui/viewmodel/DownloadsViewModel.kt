@@ -10,6 +10,8 @@ import com.example.data.local.SettingsDataStore
 import com.example.data.model.CustomHeaderConfig
 import com.example.data.model.CustomHeaderPreset
 import com.example.data.model.DownloadQuality
+import com.example.data.remote.MediaStreamResolver
+import com.example.data.remote.StreamResolutionResult
 import com.example.data.repository.DownloadRepository
 import com.example.data.repository.DownloadRequest
 import com.example.ui.util.LocalFolderVideo
@@ -93,27 +95,88 @@ class DownloadsViewModel(
         }
     }
 
+    fun triggerBackgroundDownload(
+        tmdbId: Int,
+        mediaType: String,
+        title: String,
+        releaseYear: String = "",
+        posterPath: String?,
+        backdropPath: String?,
+        season: Int? = null,
+        episode: Int? = null,
+        episodeTitle: String? = null,
+        quality: DownloadQuality = DownloadQuality.HD_720,
+        explicitUrlHint: String = "",
+        onFeedback: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            val msg = downloadRepository.autoDownload(
+                DownloadRequest(
+                    tmdbId = tmdbId,
+                    mediaType = mediaType,
+                    title = title,
+                    releaseYear = releaseYear,
+                    posterPath = posterPath,
+                    backdropPath = backdropPath,
+                    season = season,
+                    episode = episode,
+                    episodeTitle = episodeTitle,
+                    quality = quality,
+                    sourceUrl = explicitUrlHint
+                )
+            )
+            onFeedback(msg)
+        }
+    }
+
+    fun triggerBackgroundBulkDownload(
+        requests: List<DownloadRequest>,
+        onFeedback: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            val msg = downloadRepository.autoBulkDownload(requests)
+            onFeedback(msg)
+        }
+    }
+
+    suspend fun resolveStream(
+        tmdbId: Int,
+        mediaType: String,
+        season: Int? = null,
+        episode: Int? = null,
+        quality: DownloadQuality = DownloadQuality.HD_720,
+        explicitUrlHint: String? = null
+    ): StreamResolutionResult {
+        return downloadRepository.resolveStream(
+            tmdbId = tmdbId,
+            mediaType = mediaType,
+            season = season,
+            episode = episode,
+            quality = quality,
+            explicitUrlHint = explicitUrlHint
+        )
+    }
+
     fun startDownload(
         tmdbId: Int,
         mediaType: String,
         title: String,
+        releaseYear: String = "",
         posterPath: String?,
         backdropPath: String?,
         season: Int? = null,
         episode: Int? = null,
         episodeTitle: String? = null,
         quality: DownloadQuality,
-        sourceUrl: String,
-        customHeaders: CustomHeaderConfig
+        sourceUrl: String = "",
+        customHeaders: CustomHeaderConfig = MediaStreamResolver.defaultMediaHeaders()
     ): String {
-        viewModelScope.launch {
-            settingsDataStore.saveCustomHeadersAndPreset(customHeaders)
-        }
         return downloadRepository.startDownload(
             DownloadRequest(
                 tmdbId = tmdbId,
                 mediaType = mediaType,
                 title = title,
+                releaseYear = releaseYear,
                 posterPath = posterPath,
                 backdropPath = backdropPath,
                 season = season,
@@ -126,13 +189,7 @@ class DownloadsViewModel(
         )
     }
 
-    fun startBulkDownloads(
-        requests: List<DownloadRequest>,
-        customHeaders: CustomHeaderConfig
-    ): Int {
-        viewModelScope.launch {
-            settingsDataStore.saveCustomHeadersAndPreset(customHeaders)
-        }
+    fun startBulkDownloads(requests: List<DownloadRequest>): Int {
         return downloadRepository.startBulkDownloads(requests)
     }
 

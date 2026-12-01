@@ -1,9 +1,9 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -13,8 +13,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -36,8 +35,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -68,9 +65,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -79,8 +78,8 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -108,8 +107,8 @@ import com.example.ui.theme.AppleRed
 import com.example.ui.theme.AppleTextPrimary
 import com.example.ui.theme.AppleTextSecondary
 import com.example.ui.theme.AppleTextTertiary
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.math.absoluteValue
 
 data class NavTabSpec(
     val route: String,
@@ -339,25 +338,22 @@ fun HeroBanner(
     val slides = remember(items) { items.take(10) }
     if (slides.isEmpty()) return
 
-    val pagerState = rememberPagerState(pageCount = { slides.size })
-    val coroutineScope = rememberCoroutineScope()
-    val slideProgress = remember { Animatable(0f) }
-    val isDragged by pagerState.interactionSource.collectIsDraggedAsState()
+    var currentIndex by rememberSaveable(slides.firstOrNull()?.id) { mutableIntStateOf(0) }
+    var hasCompletedSinglePass by rememberSaveable(slides.firstOrNull()?.id) { mutableStateOf(false) }
+    var userInteracted by remember { mutableStateOf(false) }
 
-    LaunchedEffect(pagerState.currentPage, isDragged, slides.size) {
-        if (slides.size > 1 && !isDragged) {
-            slideProgress.snapTo(0f)
-            slideProgress.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(durationMillis = 4000, easing = LinearEasing)
-            )
-            val nextPage = (pagerState.currentPage + 1) % slides.size
-            pagerState.animateScrollToPage(
-                page = nextPage,
-                animationSpec = tween(durationMillis = 700, easing = FastOutSlowInEasing)
-            )
-        } else {
-            slideProgress.snapTo(0f)
+    val safeIndex = currentIndex.coerceIn(0, slides.lastIndex)
+
+    LaunchedEffect(slides.size, hasCompletedSinglePass, userInteracted) {
+        if (slides.size > 1 && !hasCompletedSinglePass && !userInteracted) {
+            while (currentIndex < slides.lastIndex) {
+                delay(4000L)
+                if (userInteracted) break
+                currentIndex = (currentIndex + 1).coerceAtMost(slides.lastIndex)
+            }
+            if (!userInteracted) {
+                hasCompletedSinglePass = true
+            }
         }
     }
 
@@ -366,24 +362,40 @@ fun HeroBanner(
             .fillMaxWidth()
             .height(498.dp)
             .background(AppleObsidian)
+            .pointerInput(slides.size) {
+                var totalDrag = 0f
+                detectHorizontalDragGestures(
+                    onHorizontalDrag = { _, dragAmount ->
+                        totalDrag += dragAmount
+                    },
+                    onDragEnd = {
+                        if (totalDrag < -56f && safeIndex < slides.lastIndex) {
+                            userInteracted = true
+                            currentIndex = safeIndex + 1
+                        } else if (totalDrag > 56f && safeIndex > 0) {
+                            userInteracted = true
+                            currentIndex = safeIndex - 1
+                        }
+                        totalDrag = 0f
+                    },
+                    onDragCancel = { totalDrag = 0f }
+                )
+            }
             .testTag("hero_carousel")
     ) {
-        HorizontalPager(
-            state = pagerState,
-            beyondViewportPageCount = 1,
+        Crossfade(
+            targetState = safeIndex,
+            animationSpec = tween(
+                durationMillis = 1500,
+                easing = CubicBezierEasing(0.25f, 0.1f, 0.25f, 1.0f)
+            ),
+            label = "hero_crossfade",
             modifier = Modifier.fillMaxSize()
         ) { page ->
             val item = slides[page]
             val mediaType = item.resolvedMediaType()
             val itemKey = WatchlistEntity.keyFor(mediaType, item.id)
             val isInWatchlist = watchlistKeys.contains(itemKey)
-            val pageOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction).absoluteValue
-            val contentAlpha = (1f - pageOffset * 1.35f).coerceIn(0f, 1f)
-            val kenBurnsScale = if (pagerState.currentPage == page) {
-                1.0f + (0.06f * slideProgress.value)
-            } else {
-                1.0f
-            }
 
             Box(
                 modifier = Modifier
@@ -394,13 +406,7 @@ fun HeroBanner(
                     model = item.backdropUrl ?: item.posterUrl,
                     contentDescription = item.displayTitle,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            scaleX = kenBurnsScale
-                            scaleY = kenBurnsScale
-                            alpha = (1f - pageOffset * 0.45f).coerceIn(0.45f, 1f)
-                        }
+                    modifier = Modifier.fillMaxSize()
                 )
 
                 // Seamless Apple TV+ multi-stop fade into pure #000000
@@ -432,11 +438,7 @@ fun HeroBanner(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .widthIn(max = 620.dp)
-                        .padding(start = 20.dp, end = 20.dp, top = 22.dp, bottom = 42.dp)
-                        .graphicsLayer {
-                            alpha = contentAlpha
-                            translationY = pageOffset * 28f
-                        },
+                        .padding(start = 20.dp, end = 20.dp, top = 22.dp, bottom = 42.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(
@@ -473,7 +475,6 @@ fun HeroBanner(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // Crisp white Apple TV+ Play CTA pill
                         Button(
                             onClick = { onWatchNow(item) },
                             colors = ButtonDefaults.buttonColors(
@@ -499,7 +500,6 @@ fun HeroBanner(
                             )
                         }
 
-                        // Frosted secondary "+ Up Next" pill
                         Surface(
                             onClick = { onToggleWatchlist(item, isInWatchlist) },
                             color = AppleFrostedPill,
@@ -528,7 +528,6 @@ fun HeroBanner(
                             }
                         }
 
-                        // Frosted Download icon pill
                         Surface(
                             onClick = { onDownloadClick(item) },
                             shape = CircleShape,
@@ -560,35 +559,29 @@ fun HeroBanner(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 slides.forEachIndexed { index, _ ->
-                    val isCurrent = pagerState.currentPage == index
+                    val isCurrent = safeIndex == index
                     val pillWidth by animateDpAsState(
-                        targetValue = if (isCurrent) 24.dp else 6.dp,
-                        animationSpec = spring(stiffness = 380f),
+                        targetValue = if (isCurrent) 20.dp else 6.dp,
+                        animationSpec = tween(durationMillis = 500),
                         label = "hero_indicator_width"
+                    )
+                    val pillColor by animateColorAsState(
+                        targetValue = if (isCurrent) ApplePureWhite else ApplePureWhite.copy(alpha = 0.28f),
+                        animationSpec = tween(durationMillis = 500),
+                        label = "hero_indicator_color"
                     )
                     Box(
                         modifier = Modifier
                             .width(pillWidth)
-                            .height(6.dp)
+                            .height(5.dp)
                             .clip(CircleShape)
-                            .background(ApplePureWhite.copy(alpha = if (isCurrent) 0.28f else 0.30f))
+                            .background(pillColor)
                             .clickable {
-                                coroutineScope.launch {
-                                    pagerState.animateScrollToPage(index)
-                                }
+                                userInteracted = true
+                                currentIndex = index
                             }
                             .testTag("hero_indicator_$index")
-                    ) {
-                        if (isCurrent) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxHeight()
-                                    .fillMaxWidth(slideProgress.value.coerceIn(0.08f, 1f))
-                                    .clip(CircleShape)
-                                    .background(ApplePureWhite)
-                            )
-                        }
-                    }
+                    )
                 }
             }
         }

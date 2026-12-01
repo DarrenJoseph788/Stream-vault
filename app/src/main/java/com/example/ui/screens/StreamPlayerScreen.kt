@@ -12,17 +12,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -31,13 +28,19 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -46,15 +49,16 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.example.data.model.StreamServer
+import com.example.data.remote.ResolvedStreamCache
 import com.example.ui.components.EmbedWebViewBox
 import com.example.ui.theme.AppleFrostedBorder
-import com.example.ui.theme.AppleFrostedPill
 import com.example.ui.theme.AppleHairline
 import com.example.ui.theme.AppleModalSurface
 import com.example.ui.theme.AppleObsidian
 import com.example.ui.theme.ApplePureWhite
 import com.example.ui.theme.AppleTextPrimary
 import com.example.ui.theme.AppleTextSecondary
+import kotlinx.coroutines.delay
 
 @Composable
 fun StreamPlayerScreen(
@@ -70,8 +74,17 @@ fun StreamPlayerScreen(
 ) {
     val activity = LocalActivity.current
     var showOverlay by remember { mutableStateOf(true) }
+    var interactionEpoch by remember { mutableLongStateOf(0L) }
 
     BackHandler(onBack = onBack)
+
+    // Auto-hide controls after 3 seconds of idle touch so zero buttons remain on screen
+    LaunchedEffect(showOverlay, interactionEpoch) {
+        if (showOverlay) {
+            delay(3000L)
+            showOverlay = false
+        }
+    }
 
     DisposableEffect(activity) {
         val previousOrientation = activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -111,15 +124,42 @@ fun StreamPlayerScreen(
         modifier = modifier
             .fillMaxSize()
             .background(Color.Black)
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        if (event.changes.any {
+                                it.changedToDownIgnoreConsumed() || it.changedToUpIgnoreConsumed()
+                            }
+                        ) {
+                            showOverlay = true
+                            interactionEpoch++
+                        }
+                    }
+                }
+            }
             .testTag("landscape_player_screen")
     ) {
         EmbedWebViewBox(
             url = embedUrl,
             modifier = Modifier
                 .fillMaxSize()
-                .testTag("embedded_player_container")
+                .testTag("embedded_player_container"),
+            onMediaIntercepted = { capturedUrl, reqHeaders ->
+                ResolvedStreamCache.recordIfMediaUrl(
+                    mediaType = mediaType,
+                    tmdbId = tmdbId,
+                    season = if (mediaType == "tv") season else null,
+                    episode = if (mediaType == "tv") episode else null,
+                    rawUrl = capturedUrl,
+                    requestHeaders = reqHeaders,
+                    fallbackReferer = embedUrl,
+                    sourceLabel = selectedServer.label
+                )
+            }
         )
 
+        // Show controls only during active interaction; zero buttons on screen when idle
         AnimatedVisibility(
             visible = showOverlay,
             enter = fadeIn(),
@@ -187,7 +227,10 @@ fun StreamPlayerScreen(
                                 StreamServer.entries.forEach { server ->
                                     val selected = server == selectedServer
                                     Surface(
-                                        onClick = { onSelectServer(server) },
+                                        onClick = {
+                                            interactionEpoch++
+                                            onSelectServer(server)
+                                        },
                                         color = if (selected) ApplePureWhite else Color.Transparent,
                                         shape = CircleShape,
                                         modifier = Modifier.testTag("server_chip_${server.name}")
@@ -217,61 +260,6 @@ fun StreamPlayerScreen(
                                 modifier = Modifier.size(18.dp)
                             )
                         }
-                    }
-                }
-            }
-        }
-
-        AnimatedVisibility(
-            visible = !showOverlay,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .displayCutoutPadding()
-                .padding(14.dp)
-        ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Surface(
-                    onClick = onBack,
-                    color = AppleModalSurface.copy(alpha = 0.78f),
-                    shape = CircleShape,
-                    border = BorderStroke(1.dp, AppleFrostedBorder),
-                    modifier = Modifier.size(42.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Exit player",
-                            tint = ApplePureWhite,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-                Surface(
-                    onClick = { showOverlay = true },
-                    color = AppleFrostedPill,
-                    shape = CircleShape,
-                    border = BorderStroke(1.dp, AppleFrostedBorder),
-                    modifier = Modifier
-                        .testTag("show_player_hud_button")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Tune,
-                            contentDescription = "Show player controls",
-                            tint = ApplePureWhite,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(5.dp))
-                        Text(
-                            text = "Controls",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = ApplePureWhite
-                        )
                     }
                 }
             }

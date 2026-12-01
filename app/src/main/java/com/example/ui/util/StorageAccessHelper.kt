@@ -72,32 +72,31 @@ object StorageAccessHelper {
         return runCatching {
             DocumentsContract.buildDocumentUri(
                 "com.android.externalstorage.documents",
-                "primary:Download"
+                "primary:Movies"
             )
         }.getOrNull()
     }
 
     fun formatGrantedFolderName(savedUri: String): String {
         if (savedUri.isBlank()) return "Not Granted"
-        if (savedUri == LEGACY_PUBLIC_DOWNLOADS) return "Public Downloads"
+        if (savedUri == LEGACY_PUBLIC_DOWNLOADS) return "Movies/SVTV"
         val decoded = Uri.decode(savedUri)
         val treePart = decoded.substringAfter("/tree/", missingDelimiterValue = decoded)
         val afterColon = treePart.substringAfter(":", missingDelimiterValue = treePart)
         return afterColon.ifBlank { "Phone Storage" }
     }
 
-    fun isDownloadsRootFolder(savedUri: String): Boolean {
+    fun isMoviesRootFolder(savedUri: String): Boolean {
         val label = formatGrantedFolderName(savedUri).trimEnd('/')
-        return label.equals("Download", ignoreCase = true) ||
-            label.equals("Downloads", ignoreCase = true) ||
-            label.equals("Download/SVTV", ignoreCase = true)
+        return label.equals("Movies", ignoreCase = true) ||
+            label.equals("Movies/SVTV", ignoreCase = true)
     }
 
     fun listVideosInGrantedFolder(context: Context, savedUri: String): List<LocalFolderVideo> {
         if (savedUri.isBlank()) return emptyList()
         if (savedUri == LEGACY_PUBLIC_DOWNLOADS || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && !savedUri.startsWith("content://")) {
             val svtvDir = File(
-                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES),
                 "SVTV"
             )
             return svtvDir.listFiles()
@@ -165,7 +164,7 @@ object StorageAccessHelper {
         sourceFilePath: String,
         fileName: String
     ): Uri? {
-        if (!hasPersistedSafGrant(context, savedUri) || isDownloadsRootFolder(savedUri)) {
+        if (!hasPersistedSafGrant(context, savedUri) || isMoviesRootFolder(savedUri)) {
             return null
         }
         val treeUri = runCatching { Uri.parse(savedUri) }.getOrNull() ?: return null

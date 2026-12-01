@@ -1,16 +1,109 @@
 package com.example
 
-import org.junit.Assert.*
+import android.app.DownloadManager
+import com.example.data.model.DownloadQuality
+import com.example.data.remote.MediaStreamResolver
+import com.example.data.remote.StreamKind
+import com.example.data.remote.StreamUrlClassifier
+import com.example.data.repository.DownloadRepository
+import com.example.ui.util.DownloadFilenameFormatter
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * Example local unit test, which will execute on the development machine (host).
- *
- * See [testing documentation](http://d.android.com/tools/testing).
- */
 class ExampleUnitTest {
-  @Test
-  fun addition_isCorrect() {
-    assertEquals(4, 2 + 2)
-  }
+
+    @Test
+    fun formatTvEpisodeFilename_matchesExpectedUnderscoreConvention() {
+        val result = DownloadFilenameFormatter.format(
+            mediaType = "tv",
+            title = "The Agency",
+            releaseYear = "2024",
+            season = 1,
+            episode = 5,
+            quality = DownloadQuality.HD_720
+        )
+        assertEquals("The_Agency_2024_S01E05_SVTV.mp4", result)
+    }
+
+    @Test
+    fun formatMovieFilename_matchesExpectedUnderscoreConvention() {
+        val result = DownloadFilenameFormatter.format(
+            mediaType = "movie",
+            title = "The Hunger Games: Sunrise on the Reaping",
+            releaseYear = "2026-11-20",
+            quality = DownloadQuality.HD_720
+        )
+        assertEquals("The_Hunger_Games_Sunrise_on_the_Reaping_2026_720p_SVTV.mp4", result)
+    }
+
+    @Test
+    fun formatFilename_stripsSpecialCharsAndCollapsesUnderscores() {
+        val result = DownloadFilenameFormatter.format(
+            mediaType = "movie",
+            title = "Café & Don't Look — Up!!!",
+            releaseYear = "—",
+            quality = DownloadQuality.FHD_1080
+        )
+        assertEquals("Cafe_Dont_Look_Up_1080p_SVTV.mp4", result)
+    }
+
+    @Test
+    fun isValidDirectMediaUrl_rejectsEmbedPagesAndNonHttps() {
+        assertTrue(
+            MediaStreamResolver.isValidDirectMediaUrl(
+                "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4"
+            )
+        )
+        assertFalse(MediaStreamResolver.isValidDirectMediaUrl("http://example.com/video.mp4"))
+        assertFalse(MediaStreamResolver.isValidDirectMediaUrl("https://vidlink.pro/movie/12345"))
+        assertFalse(MediaStreamResolver.isValidDirectMediaUrl("https://vidsrc.xyz/embed/tv/123/1-1"))
+        assertFalse(MediaStreamResolver.isValidDirectMediaUrl("https://www.youtube.com/watch?v=abc"))
+    }
+
+    @Test
+    fun isMediaContentType_rejectsHtmlAndAcceptsVideo() {
+        assertTrue(MediaStreamResolver.isMediaContentType("video/mp4", "https://cdn.example.com/a.mp4"))
+        assertTrue(MediaStreamResolver.isMediaContentType("application/vnd.apple.mpegurl", "https://cdn.example.com/master.m3u8"))
+        assertTrue(MediaStreamResolver.isMediaContentType("application/x-mpegurl", "https://cdn.example.com/playlist"))
+        assertTrue(MediaStreamResolver.isMediaContentType("application/octet-stream", "https://cdn.example.com/stream"))
+        assertTrue(MediaStreamResolver.isMediaContentType(null, "https://cdn.example.com/video.mp4"))
+        assertFalse(MediaStreamResolver.isMediaContentType("text/html; charset=utf-8", "https://cdn.example.com/video.mp4"))
+        assertFalse(MediaStreamResolver.isMediaContentType("application/json", "https://cdn.example.com/api"))
+    }
+
+    @Test
+    fun streamUrlClassifier_distinguishesMp4HlsAndAds() {
+        assertEquals(
+            StreamKind.DIRECT_VIDEO,
+            StreamUrlClassifier.classifyStreamUrl("https://cdn.example.com/movies/file.mp4?token=abc")
+        )
+        assertEquals(
+            StreamKind.HLS_MANIFEST,
+            StreamUrlClassifier.classifyStreamUrl("https://edge.cdn.net/hls/master.m3u8?sig=xyz")
+        )
+        assertEquals(
+            StreamKind.NONE,
+            StreamUrlClassifier.classifyStreamUrl("https://doubleclick.net/pixel.mp4")
+        )
+        assertEquals(
+            StreamKind.NONE,
+            StreamUrlClassifier.classifyStreamUrl("https://cdn.example.com/seg-001.ts")
+        )
+    }
+
+    @Test
+    fun formatDownloadManagerReason_surfacesSpecificColumnReason() {
+        val msg403 = DownloadRepository.formatDownloadManagerReason(403)
+        assertFalse(msg403.contains("check URL"))
+        assertTrue(msg403.contains("403"))
+
+        val msg404 = DownloadRepository.formatDownloadManagerReason(404)
+        assertTrue(msg404.contains("404"))
+        assertFalse(msg404.contains("403"))
+
+        val msgSpace = DownloadRepository.formatDownloadManagerReason(DownloadManager.ERROR_INSUFFICIENT_SPACE)
+        assertTrue(msgSpace.contains(DownloadManager.ERROR_INSUFFICIENT_SPACE.toString()))
+    }
 }

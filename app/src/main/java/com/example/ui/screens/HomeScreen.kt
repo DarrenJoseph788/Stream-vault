@@ -106,6 +106,7 @@ fun HomeScreen(
                                         tmdbId = hero.id,
                                         mediaType = hero.resolvedMediaType(),
                                         title = hero.displayTitle,
+                                        releaseYear = hero.releaseYear,
                                         posterPath = hero.posterPath,
                                         backdropPath = hero.backdropPath
                                     )

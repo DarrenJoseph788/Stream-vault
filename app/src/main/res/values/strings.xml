@@ -7,7 +7,7 @@
     <string name="api_key_label">Personal TMDB v3 API Key (Device-Only)</string>
     <string name="save_key">Save Key</string>
     <string name="clear_key">Clear Local Key</string>
-    <string name="embed_disclaimer">Streaming servers load third-party web embeds (vidlink.pro / vidsrc.xyz) in landscape cinema mode. For offline playback, queue direct MP4 URLs via Android DownloadManager.</string>
-    <string name="download_modal_note">Third-party embed pages (vidlink, vidsrc) are web pages rather than raw MP4 files. Provide a direct .mp4 video URL below to queue the download via Android\'s native DownloadManager.</string>
+    <string name="embed_disclaimer">Streaming servers load third-party web embeds (vidlink.pro / vidsrc.xyz) in landscape cinema mode. Offline downloads resolve available direct MP4 streams automatically to Movies/SVTV/.</string>
+    <string name="download_modal_note">SVTV automatically checks for a direct playable MP4 stream and saves downloads to Movies/SVTV/ via Android\'s native DownloadManager.</string>
     <string name="clear_all_downloads">Clear All</string>
 </resources>

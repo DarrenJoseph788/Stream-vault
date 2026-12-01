@@ -49,6 +49,7 @@ data class DownloadEntity(
     val tmdbId: Int,
     val mediaType: String,
     val title: String,
+    val releaseYear: String = "",
     val posterPath: String?,
     val backdropPath: String?,
     val season: Int? = null,

@@ -82,12 +82,12 @@ import androidx.navigation.navArgument
 import com.example.AppContainer
 import com.example.data.local.DownloadStatus
 import com.example.data.model.BannerPosition
+import com.example.data.model.DownloadQuality
 import com.example.data.model.SampleStreamCatalog
 import com.example.data.model.StreamServer
+import com.example.data.repository.DownloadRequest
 import com.example.ui.components.AdMobBannerBar
-import com.example.ui.components.BulkDownloadDialog
 import com.example.ui.components.BulkDownloadTarget
-import com.example.ui.components.DownloadOptionsDialog
 import com.example.ui.components.DownloadTarget
 import com.example.ui.components.NavTabSpec
 import com.example.ui.components.OfflineMediaPlayer
@@ -164,8 +164,6 @@ fun StreamVaultApp(appContainer: AppContainer) {
 
     val downloads by downloadsViewModel.downloads.collectAsStateWithLifecycle()
     val totalStorageBytes by downloadsViewModel.totalStorageBytes.collectAsStateWithLifecycle()
-    val lastCustomHeaders by downloadsViewModel.lastCustomHeaders.collectAsStateWithLifecycle()
-    val headerPresets by downloadsViewModel.headerPresets.collectAsStateWithLifecycle()
     val storageFolderUri by downloadsViewModel.storageFolderUri.collectAsStateWithLifecycle()
     val storagePromptDismissed by downloadsViewModel.storagePromptDismissed.collectAsStateWithLifecycle()
     val localFolderVideos by downloadsViewModel.localFolderVideos.collectAsStateWithLifecycle()
@@ -177,7 +175,7 @@ fun StreamVaultApp(appContainer: AppContainer) {
     val grantedFolderLabel = remember(storageFolderUri, hasStorageAccess) {
         if (hasStorageAccess) {
             if (StorageAccessHelper.isLegacyStoragePermissionRequired() && storageFolderUri.isBlank()) {
-                "Public Downloads"
+                "Movies/SVTV"
             } else {
                 StorageAccessHelper.formatGrantedFolderName(storageFolderUri)
             }
@@ -213,12 +211,63 @@ fun StreamVaultApp(appContainer: AppContainer) {
     val isPlayerRoute = currentRoute?.startsWith("player/") == true
 
     var showSettingsDialog by remember { mutableStateOf(false) }
-    var activeDownloadTarget by remember { mutableStateOf<DownloadTarget?>(null) }
-    var activeBulkDownloadTarget by remember { mutableStateOf<BulkDownloadTarget?>(null) }
     var activeOfflinePlayback by remember { mutableStateOf<OfflinePlayItem?>(null) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
+
+    fun startSilentBackgroundDownload(target: DownloadTarget) {
+        val existing = downloads.firstOrNull { it.id == target.downloadId }
+        if (existing?.downloadStatus == DownloadStatus.COMPLETED) {
+            activeOfflinePlayback = OfflinePlayItem(
+                title = existing.title,
+                subtitle = existing.displaySubtitle,
+                fileUri = existing.fileUri
+            )
+            return
+        }
+        downloadsViewModel.triggerBackgroundDownload(
+            tmdbId = target.tmdbId,
+            mediaType = target.mediaType,
+            title = target.title,
+            releaseYear = target.releaseYear,
+            posterPath = target.posterPath,
+            backdropPath = target.backdropPath,
+            season = target.season,
+            episode = target.episode,
+            episodeTitle = target.episodeTitle,
+            quality = DownloadQuality.HD_720,
+            explicitUrlHint = target.initialStreamUrl
+        ) { feedback ->
+            coroutineScope.launch {
+                snackbarHostState.showSnackbar(feedback)
+            }
+        }
+    }
+
+    fun startSilentBackgroundBulkDownload(bulkTarget: BulkDownloadTarget) {
+        val chosen = bulkTarget.episodes.filter { it.episodeNumber in bulkTarget.preselectedEpisodeNumbers }
+            .ifEmpty { bulkTarget.episodes }
+        val requests = chosen.map { ep ->
+            DownloadRequest(
+                tmdbId = bulkTarget.tmdbId,
+                mediaType = "tv",
+                title = bulkTarget.title,
+                releaseYear = bulkTarget.releaseYear,
+                posterPath = bulkTarget.posterPath,
+                backdropPath = bulkTarget.backdropPath,
+                season = ep.seasonNumber,
+                episode = ep.episodeNumber,
+                episodeTitle = ep.name,
+                quality = DownloadQuality.HD_720
+            )
+        }
+        downloadsViewModel.triggerBackgroundBulkDownload(requests) { feedback ->
+            coroutineScope.launch {
+                snackbarHostState.showSnackbar(feedback)
+            }
+        }
+    }
 
     val openDocumentTreeLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
@@ -381,7 +430,7 @@ fun StreamVaultApp(appContainer: AppContainer) {
                                     )
                                 }
                             },
-                            onRequestDownload = { target -> activeDownloadTarget = target }
+                            onRequestDownload = ::startSilentBackgroundDownload
                         )
                     }
 
@@ -446,13 +495,16 @@ fun StreamVaultApp(appContainer: AppContainer) {
                             onDelete = downloadsViewModel::deleteDownload,
                             onClearAll = downloadsViewModel::clearAllDownloads,
                             onTestSampleMp4 = {
-                                activeDownloadTarget = DownloadTarget(
-                                    tmdbId = 999001,
-                                    mediaType = "movie",
-                                    title = "For Bigger Blazes (Sample)",
-                                    posterPath = null,
-                                    backdropPath = null,
-                                    initialStreamUrl = SampleStreamCatalog.DEFAULT_SAMPLE_MP4
+                                startSilentBackgroundDownload(
+                                    DownloadTarget(
+                                        tmdbId = 999001,
+                                        mediaType = "movie",
+                                        title = "For Bigger Blazes (Sample)",
+                                        releaseYear = "2013",
+                                        posterPath = null,
+                                        backdropPath = null,
+                                        initialStreamUrl = SampleStreamCatalog.DEFAULT_SAMPLE_MP4
+                                    )
                                 )
                             },
                             onBrowseHome = { navigateToTab(TopLevelTab.HOME.route) }
@@ -526,8 +578,8 @@ fun StreamVaultApp(appContainer: AppContainer) {
                                     episode = episodeNum
                                 )
                             },
-                            onRequestDownload = { target -> activeDownloadTarget = target },
-                            onRequestBulkDownload = { bulkTarget -> activeBulkDownloadTarget = bulkTarget },
+                            onRequestDownload = ::startSilentBackgroundDownload,
+                            onRequestBulkDownload = ::startSilentBackgroundBulkDownload,
                             onPlayOffline = { entity ->
                                 activeOfflinePlayback = OfflinePlayItem(
                                     title = entity.title,
@@ -639,65 +691,6 @@ fun StreamVaultApp(appContainer: AppContainer) {
         )
     }
 
-    activeDownloadTarget?.let { target ->
-        val existing = downloads.firstOrNull { it.id == target.downloadId }
-        DownloadOptionsDialog(
-            target = target,
-            existingDownload = existing,
-            initialCustomHeaders = lastCustomHeaders,
-            headerPresets = headerPresets,
-            onDeleteHeaderPreset = downloadsViewModel::deleteHeaderPreset,
-            onStartDownload = { titleOverride, quality, url, headers ->
-                downloadsViewModel.startDownload(
-                    tmdbId = target.tmdbId,
-                    mediaType = target.mediaType,
-                    title = titleOverride,
-                    posterPath = target.posterPath,
-                    backdropPath = target.backdropPath,
-                    season = target.season,
-                    episode = target.episode,
-                    episodeTitle = target.episodeTitle,
-                    quality = quality,
-                    sourceUrl = url,
-                    customHeaders = headers
-                )
-                coroutineScope.launch {
-                    snackbarHostState.showSnackbar("Queued $titleOverride in Android DownloadManager…")
-                }
-            },
-            onPauseDownload = downloadsViewModel::pauseDownload,
-            onResumeDownload = downloadsViewModel::resumeDownload,
-            onDeleteDownload = downloadsViewModel::deleteDownload,
-            onPlayOffline = { entity ->
-                activeOfflinePlayback = OfflinePlayItem(
-                    title = entity.title,
-                    subtitle = entity.displaySubtitle,
-                    fileUri = entity.fileUri
-                )
-            },
-            onDismiss = { activeDownloadTarget = null }
-        )
-    }
-
-    activeBulkDownloadTarget?.let { bulkTarget ->
-        BulkDownloadDialog(
-            target = bulkTarget,
-            downloads = downloads,
-            initialCustomHeaders = lastCustomHeaders,
-            headerPresets = headerPresets,
-            onDeleteHeaderPreset = downloadsViewModel::deleteHeaderPreset,
-            onStartBulkDownloads = { requests, headers ->
-                val count = downloadsViewModel.startBulkDownloads(requests, headers)
-                coroutineScope.launch {
-                    snackbarHostState.showSnackbar(
-                        "Queued $count ${if (count == 1) "episode" else "episodes"} via Android DownloadManager"
-                    )
-                }
-            },
-            onDismiss = { activeBulkDownloadTarget = null }
-        )
-    }
-
     if (!hasStorageAccess && !storagePromptDismissed) {
         AlertDialog(
             onDismissRequest = { downloadsViewModel.dismissStoragePrompt() },
@@ -715,7 +708,7 @@ fun StreamVaultApp(appContainer: AppContainer) {
             },
             text = {
                 Text(
-                    "SVTV needs permission to access your phone's Downloads/storage folder so it can save downloaded movies & shows and play local videos.",
+                    "SVTV needs permission to access your phone's Movies/storage folder so it can save downloaded movies & shows to Movies/SVTV/ and play local videos.",
                     color = AppleTextSecondary
                 )
             },
@@ -749,7 +742,10 @@ fun StreamVaultApp(appContainer: AppContainer) {
     activeOfflinePlayback?.let { item ->
         Dialog(
             onDismissRequest = { activeOfflinePlayback = null },
-            properties = DialogProperties(usePlatformDefaultWidth = false)
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false
+            )
         ) {
             OfflineMediaPlayer(
                 title = item.title,

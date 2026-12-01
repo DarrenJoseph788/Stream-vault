@@ -1,4 +1,4 @@
-const ALLOWED_TMDB_PATHS = [
+const ALLOWED = [
   /^\/trending\/all\/week$/,
   /^\/movie\/popular$/,
   /^\/movie\/top_rated$/,
@@ -29,72 +29,51 @@ export default {
       return Response.json({ error: "Method not allowed" }, { status: 405 });
     }
 
-    const tmdbCredential = (env.TMDB_API_KEY || "").trim();
-    const incomingUrl = new URL(request.url);
-    const normalizedPath =
-      incomingUrl.pathname
-        .replace(/^\/3(?=\/|$)/, "")
-        .replace(/\/+$/, "") || "/";
+    const key = (env.TMDB_API_KEY || "").trim();
+    const url = new URL(request.url);
+    const path = url.pathname.replace(/^\/3(?=\/|$)/, "").replace(/\/+$/, "") || "/";
 
-    if (normalizedPath === "/" || normalizedPath === "/health") {
+    if (path === "/" || path === "/health") {
       return Response.json(
         {
-          ok: tmdbCredential.length > 0,
+          ok: key.length > 0,
           service: "svtv-tmdb-proxy",
-          tmdbKeyConfigured: tmdbCredential.length > 0,
-          authMode: tmdbCredential.includes(".") ? "v4_bearer" : "v3_api_key",
-          testEndpoint: `${incomingUrl.origin}/trending/all/week`
+          tmdbKeyConfigured: key.length > 0,
+          authMode: key.includes(".") ? "v4_bearer" : "v3_api_key"
         },
-        {
-          status: tmdbCredential.length > 0 ? 200 : 500,
-          headers: { "Access-Control-Allow-Origin": "*" }
-        }
+        { status: key.length > 0 ? 200 : 500, headers: { "Access-Control-Allow-Origin": "*" } }
       );
     }
 
-    if (!tmdbCredential) {
-      return Response.json(
-        { error: "TMDB_API_KEY secret is not configured on proxy worker." },
-        { status: 500 }
-      );
+    if (!key) {
+      return Response.json({ error: "TMDB_API_KEY secret is not set." }, { status: 500 });
     }
 
-    const isAllowed = ALLOWED_TMDB_PATHS.some((pattern) =>
-      pattern.test(normalizedPath)
-    );
-    if (!isAllowed) {
-      return Response.json(
-        { error: "Endpoint not allowed by SVTV TMDB proxy." },
-        { status: 403 }
-      );
+    if (!ALLOWED.some((re) => re.test(path))) {
+      return Response.json({ error: "Endpoint not allowed." }, { status: 403 });
     }
 
-    const upstreamUrl = new URL(`https://api.themoviedb.org/3${normalizedPath}`);
-    for (const [key, value] of incomingUrl.searchParams.entries()) {
-      if (key !== "api_key") {
-        upstreamUrl.searchParams.set(key, value);
-      }
+    const upstream = new URL("https://api.themoviedb.org/3" + path);
+    for (const [k, v] of url.searchParams.entries()) {
+      if (k !== "api_key") upstream.searchParams.set(k, v);
     }
 
-    const upstreamHeaders = { Accept: "application/json" };
-    if (tmdbCredential.includes(".") || tmdbCredential.length > 40) {
-      upstreamHeaders["Authorization"] = `Bearer ${tmdbCredential}`;
+    const reqHeaders = { Accept: "application/json" };
+    if (key.includes(".") || key.length > 40) {
+      reqHeaders["Authorization"] = "Bearer " + key;
     } else {
-      upstreamUrl.searchParams.set("api_key", tmdbCredential);
+      upstream.searchParams.set("api_key", key);
     }
 
-    const upstreamResponse = await fetch(upstreamUrl.toString(), {
-      headers: upstreamHeaders,
+    const res = await fetch(upstream.toString(), {
+      headers: reqHeaders,
       cf: { cacheTtl: 300, cacheEverything: true }
     });
 
-    const headers = new Headers(upstreamResponse.headers);
-    headers.set("Access-Control-Allow-Origin", "*");
-    headers.set("Cache-Control", "public, max-age=300");
+    const outHeaders = new Headers(res.headers);
+    outHeaders.set("Access-Control-Allow-Origin", "*");
+    outHeaders.set("Cache-Control", "public, max-age=300");
 
-    return new Response(upstreamResponse.body, {
-      status: upstreamResponse.status,
-      headers
-    });
+    return new Response(res.body, { status: res.status, headers: outHeaders });
   }
 };

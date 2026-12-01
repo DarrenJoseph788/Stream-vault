@@ -9,14 +9,17 @@ import android.os.Environment
 import com.example.data.local.DownloadDao
 import com.example.data.local.DownloadEntity
 import com.example.data.local.DownloadStatus
+import com.example.data.local.SettingsDataStore
 import com.example.data.model.CustomHeaderConfig
 import com.example.data.model.DownloadQuality
+import com.example.ui.util.StorageAccessHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -38,7 +41,8 @@ data class DownloadRequest(
 
 class DownloadRepository(
     private val context: Context,
-    private val downloadDao: DownloadDao
+    private val downloadDao: DownloadDao,
+    private val settingsDataStore: SettingsDataStore
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val downloadManager: DownloadManager? =
@@ -253,7 +257,11 @@ class DownloadRepository(
             }
 
             var plannedPath = ""
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val canWritePublicDownloads =
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ||
+                    StorageAccessHelper.hasLegacyWritePermission(context)
+
+            if (canWritePublicDownloads) {
                 try {
                     dmRequest.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, subPath)
                     plannedPath = File(
@@ -423,6 +431,17 @@ class DownloadRepository(
                             ?.ifBlank { entity.localFilePath }
                             ?: entity.localFilePath
                         val finalSize = maxOf(bytesSoFar, totalBytes)
+
+                        val grantedFolderUri = settingsDataStore.storageFolderUriFlow.first()
+                        val safeName = "${entity.id.replace(Regex("[^a-zA-Z0-9._-]"), "_")}.mp4"
+                        val exportedUri = StorageAccessHelper.exportToGrantedFolder(
+                            context = context,
+                            savedUri = grantedFolderUri,
+                            sourceUriString = resolvedUri,
+                            sourceFilePath = resolvedPath,
+                            fileName = safeName
+                        )
+
                         downloadDao.updateSystemDownloadState(
                             id = entity.id,
                             downloadedBytes = finalSize,
@@ -430,7 +449,7 @@ class DownloadRepository(
                             status = DownloadStatus.COMPLETED.name,
                             errorMessage = null,
                             localFilePath = resolvedPath,
-                            fileUri = resolvedUri
+                            fileUri = exportedUri?.toString() ?: resolvedUri
                         )
                     }
                     DownloadManager.STATUS_FAILED -> {

@@ -1,5 +1,7 @@
 package com.example.ui.viewmodel
 
+import android.content.Context
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -10,10 +12,17 @@ import com.example.data.model.CustomHeaderPreset
 import com.example.data.model.DownloadQuality
 import com.example.data.repository.DownloadRepository
 import com.example.data.repository.DownloadRequest
+import com.example.ui.util.LocalFolderVideo
+import com.example.ui.util.StorageAccessHelper
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class DownloadsViewModel(
     private val downloadRepository: DownloadRepository,
@@ -31,6 +40,58 @@ class DownloadsViewModel(
 
     val headerPresets: StateFlow<List<CustomHeaderPreset>> = settingsDataStore.customHeaderPresetsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val storageFolderUri: StateFlow<String> = settingsDataStore.storageFolderUriFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, "")
+
+    val storagePromptDismissed: StateFlow<Boolean> = settingsDataStore.storagePromptDismissedFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, true)
+
+    private val _localFolderVideos = MutableStateFlow<List<LocalFolderVideo>>(emptyList())
+    val localFolderVideos: StateFlow<List<LocalFolderVideo>> = _localFolderVideos.asStateFlow()
+
+    fun onStorageTreeGranted(context: Context, treeUri: Uri) {
+        viewModelScope.launch {
+            val persisted = StorageAccessHelper.persistTreePermission(context, treeUri)
+            if (persisted || treeUri.toString().isNotBlank()) {
+                val uriString = treeUri.toString()
+                settingsDataStore.saveStorageFolderUri(uriString)
+                refreshLocalFolderVideos(context, uriString)
+            }
+        }
+    }
+
+    fun onLegacyStorageGranted(context: Context) {
+        viewModelScope.launch {
+            settingsDataStore.saveStorageFolderUri(StorageAccessHelper.LEGACY_PUBLIC_DOWNLOADS)
+            refreshLocalFolderVideos(context, StorageAccessHelper.LEGACY_PUBLIC_DOWNLOADS)
+        }
+    }
+
+    fun clearStorageAccess(context: Context) {
+        viewModelScope.launch {
+            val current = settingsDataStore.storageFolderUriFlow.first()
+            StorageAccessHelper.releaseTreePermission(context, current)
+            settingsDataStore.clearStorageFolderUri()
+            _localFolderVideos.value = emptyList()
+        }
+    }
+
+    fun dismissStoragePrompt() {
+        viewModelScope.launch {
+            settingsDataStore.markStoragePromptDismissed()
+        }
+    }
+
+    fun refreshLocalFolderVideos(context: Context, uriOverride: String? = null) {
+        viewModelScope.launch {
+            val savedUri = uriOverride ?: settingsDataStore.storageFolderUriFlow.first()
+            val files = withContext(Dispatchers.IO) {
+                StorageAccessHelper.listVideosInGrantedFolder(context, savedUri)
+            }
+            _localFolderVideos.value = files
+        }
+    }
 
     fun startDownload(
         tmdbId: Int,

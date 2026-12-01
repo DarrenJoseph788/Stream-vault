@@ -1,6 +1,9 @@
 package com.example.ui
 
+import android.Manifest
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -10,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,12 +22,14 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Tv
@@ -32,8 +38,11 @@ import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.Tv
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -41,7 +50,9 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,6 +63,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -68,7 +80,6 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.AppContainer
-import com.example.data.local.DownloadEntity
 import com.example.data.local.DownloadStatus
 import com.example.data.model.BannerPosition
 import com.example.data.model.SampleStreamCatalog
@@ -97,6 +108,7 @@ import com.example.ui.theme.AppleObsidian
 import com.example.ui.theme.ApplePureWhite
 import com.example.ui.theme.AppleTextPrimary
 import com.example.ui.theme.AppleTextSecondary
+import com.example.ui.util.StorageAccessHelper
 import com.example.ui.viewmodel.AdMobViewModel
 import com.example.ui.viewmodel.DetailViewModel
 import com.example.ui.viewmodel.DownloadsViewModel
@@ -154,6 +166,31 @@ fun StreamVaultApp(appContainer: AppContainer) {
     val totalStorageBytes by downloadsViewModel.totalStorageBytes.collectAsStateWithLifecycle()
     val lastCustomHeaders by downloadsViewModel.lastCustomHeaders.collectAsStateWithLifecycle()
     val headerPresets by downloadsViewModel.headerPresets.collectAsStateWithLifecycle()
+    val storageFolderUri by downloadsViewModel.storageFolderUri.collectAsStateWithLifecycle()
+    val storagePromptDismissed by downloadsViewModel.storagePromptDismissed.collectAsStateWithLifecycle()
+    val localFolderVideos by downloadsViewModel.localFolderVideos.collectAsStateWithLifecycle()
+
+    val context = LocalContext.current
+    val hasStorageAccess = remember(storageFolderUri, downloads.size) {
+        StorageAccessHelper.hasStorageAccess(context, storageFolderUri)
+    }
+    val grantedFolderLabel = remember(storageFolderUri, hasStorageAccess) {
+        if (hasStorageAccess) {
+            if (StorageAccessHelper.isLegacyStoragePermissionRequired() && storageFolderUri.isBlank()) {
+                "Public Downloads"
+            } else {
+                StorageAccessHelper.formatGrantedFolderName(storageFolderUri)
+            }
+        } else {
+            "Not Granted"
+        }
+    }
+
+    LaunchedEffect(storageFolderUri, hasStorageAccess) {
+        if (hasStorageAccess) {
+            downloadsViewModel.refreshLocalFolderVideos(context)
+        }
+    }
 
     val adMobSettings by adMobViewModel.settings.collectAsStateWithLifecycle()
     val isAdMobInitialized by adMobViewModel.isSdkInitialized.collectAsStateWithLifecycle()
@@ -178,10 +215,49 @@ fun StreamVaultApp(appContainer: AppContainer) {
     var showSettingsDialog by remember { mutableStateOf(false) }
     var activeDownloadTarget by remember { mutableStateOf<DownloadTarget?>(null) }
     var activeBulkDownloadTarget by remember { mutableStateOf<BulkDownloadTarget?>(null) }
-    var activeOfflinePlayback by remember { mutableStateOf<DownloadEntity?>(null) }
+    var activeOfflinePlayback by remember { mutableStateOf<OfflinePlayItem?>(null) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
+
+    val openDocumentTreeLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        if (treeUri != null) {
+            downloadsViewModel.onStorageTreeGranted(context, treeUri)
+            val folderName = StorageAccessHelper.formatGrantedFolderName(treeUri.toString())
+            coroutineScope.launch {
+                snackbarHostState.showSnackbar("Storage access granted: $folderName")
+            }
+        } else {
+            coroutineScope.launch {
+                snackbarHostState.showSnackbar("Storage access cancelled. You can allow it anytime in Downloads.")
+            }
+        }
+    }
+
+    val legacyStoragePermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            downloadsViewModel.onLegacyStorageGranted(context)
+            coroutineScope.launch {
+                snackbarHostState.showSnackbar("Phone storage permission granted")
+            }
+        } else {
+            coroutineScope.launch {
+                snackbarHostState.showSnackbar("Storage permission denied. Enable it in Android Settings or Downloads.")
+            }
+        }
+    }
+
+    fun requestPhoneStorageAccess() {
+        if (StorageAccessHelper.isLegacyStoragePermissionRequired()) {
+            legacyStoragePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        } else {
+            openDocumentTreeLauncher.launch(StorageAccessHelper.initialDownloadsTreeUri())
+        }
+    }
 
     fun navigateToTab(route: String) {
         navController.navigate(route) {
@@ -346,7 +422,25 @@ fun StreamVaultApp(appContainer: AppContainer) {
                         DownloadsScreen(
                             downloads = downloads,
                             totalStorageBytes = totalStorageBytes,
-                            onPlayOffline = { entity -> activeOfflinePlayback = entity },
+                            hasStorageAccess = hasStorageAccess,
+                            grantedFolderLabel = grantedFolderLabel,
+                            localFolderVideos = localFolderVideos,
+                            onRequestStorageAccess = ::requestPhoneStorageAccess,
+                            onRefreshFolderVideos = { downloadsViewModel.refreshLocalFolderVideos(context) },
+                            onPlayLocalVideo = { video ->
+                                activeOfflinePlayback = OfflinePlayItem(
+                                    title = video.name,
+                                    subtitle = "Phone Storage · $grantedFolderLabel",
+                                    fileUri = video.uri
+                                )
+                            },
+                            onPlayOffline = { entity ->
+                                activeOfflinePlayback = OfflinePlayItem(
+                                    title = entity.title,
+                                    subtitle = entity.displaySubtitle,
+                                    fileUri = entity.fileUri
+                                )
+                            },
                             onPause = downloadsViewModel::pauseDownload,
                             onResume = downloadsViewModel::resumeDownload,
                             onDelete = downloadsViewModel::deleteDownload,
@@ -434,7 +528,13 @@ fun StreamVaultApp(appContainer: AppContainer) {
                             },
                             onRequestDownload = { target -> activeDownloadTarget = target },
                             onRequestBulkDownload = { bulkTarget -> activeBulkDownloadTarget = bulkTarget },
-                            onPlayOffline = { entity -> activeOfflinePlayback = entity },
+                            onPlayOffline = { entity ->
+                                activeOfflinePlayback = OfflinePlayItem(
+                                    title = entity.title,
+                                    subtitle = entity.displaySubtitle,
+                                    fileUri = entity.fileUri
+                                )
+                            },
                             onNavigateToSimilar = { item ->
                                 navigateToDetail(item.resolvedMediaType(mediaType), item.id)
                             }
@@ -568,7 +668,13 @@ fun StreamVaultApp(appContainer: AppContainer) {
             onPauseDownload = downloadsViewModel::pauseDownload,
             onResumeDownload = downloadsViewModel::resumeDownload,
             onDeleteDownload = downloadsViewModel::deleteDownload,
-            onPlayOffline = { entity -> activeOfflinePlayback = entity },
+            onPlayOffline = { entity ->
+                activeOfflinePlayback = OfflinePlayItem(
+                    title = entity.title,
+                    subtitle = entity.displaySubtitle,
+                    fileUri = entity.fileUri
+                )
+            },
             onDismiss = { activeDownloadTarget = null }
         )
     }
@@ -592,20 +698,74 @@ fun StreamVaultApp(appContainer: AppContainer) {
         )
     }
 
-    activeOfflinePlayback?.let { entity ->
+    if (!hasStorageAccess && !storagePromptDismissed) {
+        AlertDialog(
+            onDismissRequest = { downloadsViewModel.dismissStoragePrompt() },
+            containerColor = AppleModalSurface,
+            icon = {
+                Icon(
+                    imageVector = Icons.Filled.FolderOpen,
+                    contentDescription = null,
+                    tint = AppleBlue,
+                    modifier = Modifier.size(28.dp)
+                )
+            },
+            title = {
+                Text("Allow Phone Storage Access", color = AppleTextPrimary)
+            },
+            text = {
+                Text(
+                    "SVTV needs permission to access your phone's Downloads/storage folder so it can save downloaded movies & shows and play local videos.",
+                    color = AppleTextSecondary
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        downloadsViewModel.dismissStoragePrompt()
+                        requestPhoneStorageAccess()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ApplePureWhite,
+                        contentColor = AppleObsidian
+                    ),
+                    shape = CircleShape,
+                    modifier = Modifier.testTag("dialog_allow_storage_button")
+                ) {
+                    Text("Allow Access", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { downloadsViewModel.dismissStoragePrompt() },
+                    modifier = Modifier.testTag("dialog_not_now_storage_button")
+                ) {
+                    Text("Not Now", color = AppleTextSecondary)
+                }
+            }
+        )
+    }
+
+    activeOfflinePlayback?.let { item ->
         Dialog(
             onDismissRequest = { activeOfflinePlayback = null },
             properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
             OfflineMediaPlayer(
-                title = entity.title,
-                subtitle = entity.displaySubtitle,
-                fileUri = entity.fileUri,
+                title = item.title,
+                subtitle = item.subtitle,
+                fileUri = item.fileUri,
                 onClose = { activeOfflinePlayback = null }
             )
         }
     }
 }
+
+private data class OfflinePlayItem(
+    val title: String,
+    val subtitle: String,
+    val fileUri: String
+)
 
 @Composable
 private fun FloatingAppleTabBar(

@@ -19,7 +19,8 @@ class AppContainer(context: Context) {
     )
     val downloadRepository = DownloadRepository(
         context = appContext,
-        downloadDao = database.downloadDao()
+        downloadDao = database.downloadDao(),
+        settingsDataStore = settingsDataStore
     )
     val adMobController = AdMobController(appContext)
 }

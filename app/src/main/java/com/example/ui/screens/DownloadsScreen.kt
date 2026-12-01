@@ -21,12 +21,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.OfflinePin
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Science
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.outlined.DownloadForOffline
 import androidx.compose.material3.AlertDialog
@@ -73,12 +76,19 @@ import com.example.ui.theme.ApplePureWhite
 import com.example.ui.theme.AppleRed
 import com.example.ui.theme.AppleTextPrimary
 import com.example.ui.theme.AppleTextSecondary
+import com.example.ui.util.LocalFolderVideo
 import com.example.ui.util.formatBytes
 
 @Composable
 fun DownloadsScreen(
     downloads: List<DownloadEntity>,
     totalStorageBytes: Long,
+    hasStorageAccess: Boolean,
+    grantedFolderLabel: String,
+    localFolderVideos: List<LocalFolderVideo>,
+    onRequestStorageAccess: () -> Unit,
+    onRefreshFolderVideos: () -> Unit,
+    onPlayLocalVideo: (LocalFolderVideo) -> Unit,
     onPlayOffline: (DownloadEntity) -> Unit,
     onPause: (String) -> Unit,
     onResume: (String) -> Unit,
@@ -183,7 +193,15 @@ fun DownloadsScreen(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
         )
 
-        if (downloads.isEmpty()) {
+        PhoneStorageAccessCard(
+            hasStorageAccess = hasStorageAccess,
+            grantedFolderLabel = grantedFolderLabel,
+            onRequestStorageAccess = onRequestStorageAccess,
+            onRefresh = onRefreshFolderVideos,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+        )
+
+        if (downloads.isEmpty() && localFolderVideos.isEmpty()) {
             EmptyStateView(
                 icon = Icons.Outlined.DownloadForOffline,
                 title = "No Offline Downloads",
@@ -208,6 +226,39 @@ fun DownloadsScreen(
                         onResume = { onResume(item.id) },
                         onDelete = { onDelete(item.id) }
                     )
+                }
+
+                if (localFolderVideos.isNotEmpty()) {
+                    item(key = "local_folder_header") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Phone Folder Videos (${localFolderVideos.size})",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = AppleTextPrimary
+                            )
+                            Text(
+                                text = grantedFolderLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = AppleMint
+                            )
+                        }
+                    }
+
+                    items(
+                        items = localFolderVideos,
+                        key = { "local_${it.uri}" }
+                    ) { video ->
+                        LocalFolderVideoCard(
+                            video = video,
+                            onPlay = { onPlayLocalVideo(video) }
+                        )
+                    }
                 }
 
                 item {
@@ -609,3 +660,175 @@ private fun DownloadItemCard(
         }
     }
 }
+
+@Composable
+private fun PhoneStorageAccessCard(
+    hasStorageAccess: Boolean,
+    grantedFolderLabel: String,
+    onRequestStorageAccess: () -> Unit,
+    onRefresh: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = AppleCardSurface,
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(
+            1.dp,
+            if (hasStorageAccess) AppleMint.copy(alpha = 0.45f) else AppleBlue.copy(alpha = 0.55f)
+        ),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                color = (if (hasStorageAccess) AppleMint else AppleBlue).copy(alpha = 0.16f),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.size(40.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (hasStorageAccess) Icons.Filled.FolderOpen else Icons.Filled.Security,
+                        contentDescription = null,
+                        tint = if (hasStorageAccess) AppleMint else AppleBlue,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = if (hasStorageAccess) "Storage Access Allowed" else "Allow Phone Storage Access",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = AppleTextPrimary,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = if (hasStorageAccess) {
+                        "Folder: $grantedFolderLabel"
+                    } else {
+                        "Tap Allow Access to grant SVTV permission to your phone's Downloads folder."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = AppleTextSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            if (hasStorageAccess) {
+                IconButton(
+                    onClick = onRefresh,
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Refresh,
+                        contentDescription = "Scan storage folder",
+                        tint = AppleTextSecondary
+                    )
+                }
+                OutlinedButton(
+                    onClick = onRequestStorageAccess,
+                    border = BorderStroke(1.dp, AppleFrostedBorder),
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .height(38.dp)
+                        .testTag("change_storage_folder_button")
+                ) {
+                    Text("Change", color = AppleTextPrimary, style = MaterialTheme.typography.labelMedium)
+                }
+            } else {
+                Button(
+                    onClick = onRequestStorageAccess,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ApplePureWhite,
+                        contentColor = AppleObsidian
+                    ),
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .height(40.dp)
+                        .testTag("grant_storage_access_button")
+                ) {
+                    Text("Allow Access", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LocalFolderVideoCard(
+    video: LocalFolderVideo,
+    onPlay: () -> Unit
+) {
+    Surface(
+        color = AppleModalSurface,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, AppleHairline),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                color = AppleFrostedPill,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.size(42.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Filled.Movie,
+                        contentDescription = null,
+                        tint = AppleMint
+                    )
+                }
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = video.name,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = AppleTextPrimary,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = if (video.sizeBytes > 0L) formatBytes(video.sizeBytes) else "Local storage video",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = AppleTextSecondary
+                )
+            }
+            Button(
+                onClick = onPlay,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = ApplePureWhite,
+                    contentColor = AppleObsidian
+                ),
+                shape = CircleShape,
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                modifier = Modifier.height(40.dp)
+            ) {
+                Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Play", fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+

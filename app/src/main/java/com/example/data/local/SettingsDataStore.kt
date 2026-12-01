@@ -68,6 +68,8 @@ class SettingsDataStore(private val context: Context) {
         val ADMOB_BANNER_UNIT_ID = stringPreferencesKey("admob_banner_unit_id")
         val ADMOB_INTERSTITIAL_UNIT_ID = stringPreferencesKey("admob_interstitial_unit_id")
         val ADMOB_BANNER_POSITION = stringPreferencesKey("admob_banner_position")
+        val STORAGE_TREE_URI = stringPreferencesKey("storage_tree_uri")
+        val STORAGE_PROMPT_DISMISSED = booleanPreferencesKey("storage_prompt_dismissed")
     }
 
     val builtInProxyUrl: String
@@ -145,6 +147,33 @@ class SettingsDataStore(private val context: Context) {
             bannerPosition = BannerPosition.entries.firstOrNull { it.name == posRaw }
                 ?: BannerPosition.BOTTOM
         )
+    }
+
+    val storageFolderUriFlow: Flow<String> = context.dataStore.data.map { prefs ->
+        prefs[Keys.STORAGE_TREE_URI].orEmpty()
+    }
+
+    val storagePromptDismissedFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[Keys.STORAGE_PROMPT_DISMISSED] ?: false
+    }
+
+    suspend fun saveStorageFolderUri(uri: String) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.STORAGE_TREE_URI] = uri.trim()
+            prefs[Keys.STORAGE_PROMPT_DISMISSED] = true
+        }
+    }
+
+    suspend fun clearStorageFolderUri() {
+        context.dataStore.edit { prefs ->
+            prefs.remove(Keys.STORAGE_TREE_URI)
+        }
+    }
+
+    suspend fun markStoragePromptDismissed() {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.STORAGE_PROMPT_DISMISSED] = true
+        }
     }
 
     suspend fun saveProxyUrl(proxyUrl: String): Boolean {

@@ -24,8 +24,12 @@ data class TmdbMediaItem(
     @Json(name = "first_air_date") val firstAirDate: String? = null,
     @Json(name = "vote_average") val voteAverage: Double = 0.0,
     @Json(name = "media_type") val mediaType: String? = null,
-    @Json(name = "genre_ids") val genreIds: List<Int> = emptyList()
+    @Json(name = "genre_ids") val genreIds: List<Int> = emptyList(),
+    val archiveIdentifier: String? = null
 ) {
+    val isArchiveItem: Boolean
+        get() = !archiveIdentifier.isNullOrBlank() || mediaType == "archive"
+
     val displayTitle: String
         get() = title?.takeIf { it.isNotBlank() } ?: name?.takeIf { it.isNotBlank() } ?: "Untitled"
 
@@ -37,7 +41,8 @@ data class TmdbMediaItem(
 
     fun resolvedMediaType(fallback: String = "movie"): String {
         return when {
-            mediaType == "movie" || mediaType == "tv" -> mediaType
+            !archiveIdentifier.isNullOrBlank() -> "archive"
+            mediaType == "archive" || mediaType == "movie" || mediaType == "tv" -> mediaType
             !title.isNullOrBlank() -> "movie"
             !name.isNullOrBlank() -> "tv"
             else -> fallback
@@ -48,10 +53,21 @@ data class TmdbMediaItem(
         get() = if (voteAverage > 0) String.format(Locale.US, "%.1f", voteAverage) else "NR"
 
     val posterUrl: String?
-        get() = posterPath?.let { "https://image.tmdb.org/t/p/w500$it" }
+        get() = resolveTmdbOrFullImageUrl(posterPath, size = "w500")
 
     val backdropUrl: String?
-        get() = backdropPath?.let { "https://image.tmdb.org/t/p/original$it" }
+        get() = resolveTmdbOrFullImageUrl(backdropPath, size = "original")
+}
+
+internal fun resolveTmdbOrFullImageUrl(path: String?, size: String = "w500"): String? {
+    val trimmed = path?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    return if (trimmed.startsWith("http://", ignoreCase = true) ||
+        trimmed.startsWith("https://", ignoreCase = true)
+    ) {
+        trimmed
+    } else {
+        "https://image.tmdb.org/t/p/$size$trimmed"
+    }
 }
 
 @JsonClass(generateAdapter = true)
@@ -73,8 +89,12 @@ data class TmdbMediaDetail(
     val credits: TmdbCredits? = null,
     val similar: TmdbPagedResponse<TmdbMediaItem>? = null,
     @Json(name = "number_of_seasons") val numberOfSeasons: Int? = null,
-    @Json(name = "number_of_episodes") val numberOfEpisodes: Int? = null
+    @Json(name = "number_of_episodes") val numberOfEpisodes: Int? = null,
+    val archiveIdentifier: String? = null
 ) {
+    val isArchiveItem: Boolean
+        get() = !archiveIdentifier.isNullOrBlank()
+
     val displayTitle: String
         get() = title?.takeIf { it.isNotBlank() } ?: name?.takeIf { it.isNotBlank() } ?: "Untitled"
 
@@ -94,10 +114,10 @@ data class TmdbMediaDetail(
         }
 
     val posterUrl: String?
-        get() = posterPath?.let { "https://image.tmdb.org/t/p/w500$it" }
+        get() = resolveTmdbOrFullImageUrl(posterPath, size = "w500")
 
     val backdropUrl: String?
-        get() = backdropPath?.let { "https://image.tmdb.org/t/p/original$it" }
+        get() = resolveTmdbOrFullImageUrl(backdropPath, size = "original")
 }
 
 @JsonClass(generateAdapter = true)
@@ -154,26 +174,6 @@ data class TmdbEpisode(
         get() = stillPath?.let { "https://image.tmdb.org/t/p/w500$it" }
 }
 
-enum class StreamServer(val label: String) {
-    VIDLINK("Server 1 · Vidlink.pro"),
-    VIDSRC("Server 2 · Vidsrc.xyz");
-
-    fun buildEmbedUrl(mediaType: String, tmdbId: Int, season: Int = 1, episode: Int = 1): String {
-        return when (this) {
-            VIDLINK -> if (mediaType == "tv") {
-                "https://vidlink.pro/tv/$tmdbId/$season/$episode"
-            } else {
-                "https://vidlink.pro/movie/$tmdbId"
-            }
-            VIDSRC -> if (mediaType == "tv") {
-                "https://vidsrc.xyz/embed/tv/$tmdbId/$season-$episode"
-            } else {
-                "https://vidsrc.xyz/embed/movie/$tmdbId"
-            }
-        }
-    }
-}
-
 enum class DownloadQuality(val label: String, val estimatedBytes: Long) {
     FHD_1080("1080p Full HD", 1_450_000_000L),
     HD_720("720p HD", 780_000_000L),
@@ -182,5 +182,6 @@ enum class DownloadQuality(val label: String, val estimatedBytes: Long) {
 
 object SampleStreamCatalog {
     const val DEFAULT_SAMPLE_MP4 =
-        "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4"
+        "https://download.blender.org/peach/bigbuckbunny_movies/BigBuckBunny_320x180.mp4"
+    const val DEFAULT_SAMPLE_FILENAME = "BigBuckBunny_320x180.mp4"
 }

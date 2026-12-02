@@ -12,19 +12,15 @@ import com.example.data.local.DownloadDao
 import com.example.data.local.DownloadEntity
 import com.example.data.local.DownloadStatus
 import com.example.data.local.SettingsDataStore
-import com.example.data.model.CustomHeaderConfig
 import com.example.data.model.DownloadQuality
-import com.example.data.remote.MediaStreamResolver
-import com.example.data.remote.StreamResolutionResult
+import com.example.data.model.SampleStreamCatalog
+import com.example.data.remote.ArchiveClient
 import com.example.ui.util.DownloadFilenameFormatter
 import com.example.ui.util.StorageAccessHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -44,27 +40,25 @@ data class DownloadRequest(
     val season: Int? = null,
     val episode: Int? = null,
     val episodeTitle: String? = null,
-    val quality: DownloadQuality,
+    val quality: DownloadQuality = DownloadQuality.HD_720,
     val sourceUrl: String = "",
-    val customHeaders: CustomHeaderConfig = MediaStreamResolver.defaultMediaHeaders()
+    val archiveIdentifier: String? = null
 )
 
 class DownloadRepository(
     private val context: Context,
     private val downloadDao: DownloadDao,
-    private val settingsDataStore: SettingsDataStore,
-    private val streamResolver: MediaStreamResolver
+    private val settingsDataStore: SettingsDataStore
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val downloadManager: DownloadManager? =
         context.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
-    private val hlsDownloader = HlsMediaDownloader(context.applicationContext)
     private val activeJobs = ConcurrentHashMap<String, Job>()
 
     private var pollingJob: Job? = null
 
     private val legacyDownloadsDir: File
-        get() = File(context.filesDir, "StreamVaultDownloads")
+        get() = File(context.filesDir, DOWNLOAD_SUBFOLDER)
 
     val allDownloads: Flow<List<DownloadEntity>> = downloadDao.getAllDownloads()
 
@@ -85,34 +79,17 @@ class DownloadRepository(
 
     fun observeDownload(id: String): Flow<DownloadEntity?> = downloadDao.observeById(id)
 
-    suspend fun resolveStream(
-        tmdbId: Int,
-        mediaType: String,
-        season: Int? = null,
-        episode: Int? = null,
-        quality: DownloadQuality = DownloadQuality.HD_720,
-        explicitUrlHint: String? = null
-    ): StreamResolutionResult {
-        return streamResolver.resolveStream(
-            tmdbId = tmdbId,
-            mediaType = mediaType,
-            season = season,
-            episode = episode,
-            quality = quality,
-            explicitUrlHint = explicitUrlHint
-        )
-    }
-
     suspend fun autoDownload(request: DownloadRequest): String {
         val id = DownloadEntity.buildId(
             mediaType = request.mediaType,
             tmdbId = request.tmdbId,
             season = request.season,
-            episode = request.episode
+            episode = request.episode,
+            archiveIdentifier = request.archiveIdentifier
         )
         val existing = downloadDao.getById(id)
         if (existing?.downloadStatus == DownloadStatus.COMPLETED) {
-            return "${request.title} is already saved in Movies/SVTV/"
+            return "${request.title} is already saved in $DOWNLOAD_SUBFOLDER/"
         }
         if (existing?.downloadStatus == DownloadStatus.DOWNLOADING ||
             existing?.downloadStatus == DownloadStatus.QUEUED
@@ -120,47 +97,12 @@ class DownloadRepository(
             return "${request.title} is already downloading"
         }
 
-        upsertPendingResolutionRow(id, request)
-        launchBackgroundResolveAndDownload(id, request)
-        return "Downloading ${request.title} to Movies/SVTV/"
+        upsertQueuedRow(id, request)
+        launchBackgroundDownload(id, request)
+        return "Downloading ${request.title} to $DOWNLOAD_SUBFOLDER/"
     }
 
-    suspend fun autoBulkDownload(requests: List<DownloadRequest>): String {
-        if (requests.isEmpty()) return StreamResolutionResult.DEFAULT_UNAVAILABLE_MESSAGE
-
-        val queuedList = mutableListOf<Pair<String, DownloadRequest>>()
-        for (req in requests) {
-            val id = DownloadEntity.buildId(
-                mediaType = req.mediaType,
-                tmdbId = req.tmdbId,
-                season = req.season,
-                episode = req.episode
-            )
-            val existing = downloadDao.getById(id)
-            if (existing?.downloadStatus == DownloadStatus.COMPLETED ||
-                existing?.downloadStatus == DownloadStatus.DOWNLOADING ||
-                existing?.downloadStatus == DownloadStatus.QUEUED
-            ) {
-                continue
-            }
-            upsertPendingResolutionRow(id, req)
-            queuedList.add(id to req)
-        }
-
-        if (queuedList.isEmpty()) {
-            return "Selected episodes are already downloaded or downloading"
-        }
-
-        scope.launch {
-            queuedList.forEach { (id, req) ->
-                enqueueSystemDownload(id, req)
-            }
-        }
-        val count = queuedList.size
-        return "Downloading $count ${if (count == 1) "episode" else "episodes"} to Movies/SVTV/"
-    }
-
-    private suspend fun upsertPendingResolutionRow(id: String, request: DownloadRequest) {
+    private suspend fun upsertQueuedRow(id: String, request: DownloadRequest) {
         downloadDao.upsert(
             DownloadEntity(
                 id = id,
@@ -175,7 +117,7 @@ class DownloadRepository(
                 episodeTitle = request.episodeTitle,
                 quality = request.quality.label,
                 sourceUrl = request.sourceUrl,
-                headersJson = request.customHeaders.toJsonString(),
+                headersJson = "",
                 localFilePath = "",
                 fileUri = "",
                 downloadedBytes = 0L,
@@ -187,7 +129,7 @@ class DownloadRepository(
         )
     }
 
-    private fun launchBackgroundResolveAndDownload(id: String, request: DownloadRequest) {
+    private fun launchBackgroundDownload(id: String, request: DownloadRequest) {
         activeJobs.remove(id)?.cancel()
         val job = scope.launch {
             try {
@@ -199,43 +141,16 @@ class DownloadRepository(
         activeJobs[id] = job
     }
 
-    fun startDownload(request: DownloadRequest): String {
-        val id = DownloadEntity.buildId(
-            mediaType = request.mediaType,
-            tmdbId = request.tmdbId,
-            season = request.season,
-            episode = request.episode
-        )
-        scope.launch {
-            upsertPendingResolutionRow(id, request)
-            launchBackgroundResolveAndDownload(id, request)
-        }
-        return id
-    }
-
-    fun startBulkDownloads(requests: List<DownloadRequest>): Int {
-        if (requests.isEmpty()) return 0
-        scope.launch {
-            requests.forEach { req ->
-                val id = DownloadEntity.buildId(
-                    mediaType = req.mediaType,
-                    tmdbId = req.tmdbId,
-                    season = req.season,
-                    episode = req.episode
-                )
-                upsertPendingResolutionRow(id, req)
-                enqueueSystemDownload(id, req)
-            }
-        }
-        return requests.size
-    }
-
     fun retryDownload(id: String) {
         scope.launch {
             val existing = downloadDao.getById(id) ?: return@launch
             val quality = DownloadQuality.entries.firstOrNull { it.label == existing.quality }
                 ?: DownloadQuality.HD_720
-            val headers = CustomHeaderConfig.fromJsonString(existing.headersJson)
+            val archiveId = if (existing.mediaType == "archive" || existing.id.startsWith("archive_")) {
+                existing.id.removePrefix("archive_")
+            } else {
+                null
+            }
             val request = DownloadRequest(
                 tmdbId = existing.tmdbId,
                 mediaType = existing.mediaType,
@@ -248,10 +163,10 @@ class DownloadRepository(
                 episodeTitle = existing.episodeTitle,
                 quality = quality,
                 sourceUrl = existing.sourceUrl,
-                customHeaders = if (headers.isEmpty) MediaStreamResolver.defaultMediaHeaders() else headers
+                archiveIdentifier = archiveId
             )
-            upsertPendingResolutionRow(id, request)
-            launchBackgroundResolveAndDownload(id, request)
+            upsertQueuedRow(id, request)
+            launchBackgroundDownload(id, request)
         }
     }
 
@@ -284,19 +199,14 @@ class DownloadRepository(
         activeJobs.values.forEach { it.cancel() }
         activeJobs.clear()
         scope.launch {
-            val all = downloadDao.getActiveDownloads()
-            val allIds = all.mapNotNull { it.systemDownloadId.takeIf { sid -> sid > 0L } }
+            val active = downloadDao.getActiveDownloads()
+            val allIds = active.mapNotNull { it.systemDownloadId.takeIf { sid -> sid > 0L } }
             if (allIds.isNotEmpty()) {
                 runCatching { downloadManager?.remove(*allIds.toLongArray()) }
             }
             legacyDownloadsDir.takeIf { it.exists() }?.listFiles()?.forEach { it.delete() }
-            context.getExternalFilesDir(Environment.DIRECTORY_MOVIES)
-                ?.let { File(it, "SVTV") }
-                ?.takeIf { it.exists() }
-                ?.listFiles()
-                ?.forEach { it.delete() }
             context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
-                ?.let { File(it, "SVTV") }
+                ?.let { File(it, DOWNLOAD_SUBFOLDER) }
                 ?.takeIf { it.exists() }
                 ?.listFiles()
                 ?.forEach { it.delete() }
@@ -305,159 +215,31 @@ class DownloadRepository(
     }
 
     private suspend fun enqueueSystemDownload(id: String, request: DownloadRequest) {
-        val resolvedResult = streamResolver.resolveStream(
-            tmdbId = request.tmdbId,
-            mediaType = request.mediaType,
-            season = request.season,
-            episode = request.episode,
-            quality = request.quality,
-            explicitUrlHint = request.sourceUrl.takeIf { it.isNotBlank() }
-        )
-
-        if (resolvedResult !is StreamResolutionResult.Available) {
-            val unavailableMsg = (resolvedResult as? StreamResolutionResult.Unavailable)?.reason
-                ?: StreamResolutionResult.DEFAULT_UNAVAILABLE_MESSAGE
-            Log.w(TAG, "Stream unavailable for id=$id (${request.title}): $unavailableMsg")
-            downloadDao.upsert(
-                DownloadEntity(
+        val archiveId = request.archiveIdentifier?.takeIf { it.isNotBlank() }
+        val resolvedUrl = when {
+            isDirectMp4Url(request.sourceUrl) -> request.sourceUrl.trim()
+            archiveId != null -> {
+                val resolved = ArchiveClient.fetchMovieWithMp4(archiveId)
+                val movie = resolved.getOrNull()
+                if (movie == null) {
+                    val errorMsg = resolved.exceptionOrNull()?.message
+                        ?: "No playable MP4 file found on Archive.org."
+                    markFailed(id, request, "", errorMsg)
+                    return
+                }
+                movie.mp4Url
+            }
+            else -> {
+                markFailed(
                     id = id,
-                    tmdbId = request.tmdbId,
-                    mediaType = request.mediaType,
-                    title = request.title,
-                    releaseYear = request.releaseYear,
-                    posterPath = request.posterPath,
-                    backdropPath = request.backdropPath,
-                    season = request.season,
-                    episode = request.episode,
-                    episodeTitle = request.episodeTitle,
-                    quality = request.quality.label,
+                    request = request,
                     sourceUrl = "",
-                    headersJson = "",
-                    localFilePath = "",
-                    fileUri = "",
-                    downloadedBytes = 0L,
-                    totalBytes = 0L,
-                    status = DownloadStatus.FAILED.name,
-                    errorMessage = unavailableMsg,
-                    systemDownloadId = -1L
+                    errorMessage = "Only direct .mp4 URLs from Archive.org or sample MP4 are supported."
                 )
-            )
-            return
-        }
-
-        if (resolvedResult.isHls) {
-            enqueueHlsDownload(
-                id = id,
-                request = request.copy(
-                    sourceUrl = resolvedResult.url,
-                    customHeaders = resolvedResult.headers
-                ),
-                resolvedResult = resolvedResult
-            )
-        } else {
-            enqueueResolvedDownload(id, request, resolvedResult)
-            ensurePollingLoop()
-        }
-    }
-
-    private suspend fun enqueueHlsDownload(
-        id: String,
-        request: DownloadRequest,
-        resolvedResult: StreamResolutionResult.Available
-    ) {
-        val fileName = DownloadFilenameFormatter.format(
-            mediaType = request.mediaType,
-            title = request.title,
-            releaseYear = request.releaseYear,
-            season = request.season,
-            episode = request.episode,
-            quality = request.quality
-        )
-        val effectiveHeaders = mergeHeaders(resolvedResult.headers, request.customHeaders)
-        val headersJson = effectiveHeaders.toJsonString()
-
-        downloadDao.upsert(
-            DownloadEntity(
-                id = id,
-                tmdbId = request.tmdbId,
-                mediaType = request.mediaType,
-                title = request.title,
-                releaseYear = request.releaseYear,
-                posterPath = request.posterPath,
-                backdropPath = request.backdropPath,
-                season = request.season,
-                episode = request.episode,
-                episodeTitle = request.episodeTitle,
-                quality = request.quality.label,
-                sourceUrl = resolvedResult.url,
-                headersJson = headersJson,
-                localFilePath = "",
-                fileUri = "",
-                downloadedBytes = 0L,
-                totalBytes = 0L,
-                status = DownloadStatus.DOWNLOADING.name,
-                errorMessage = null,
-                systemDownloadId = -2L
-            )
-        )
-
-        val hlsResult = hlsDownloader.downloadToMoviesMp4(
-            downloadId = id,
-            hlsUrl = resolvedResult.url,
-            headers = effectiveHeaders,
-            outputFileName = fileName,
-            onProgress = { downloadedBytes, totalBytes ->
-                downloadDao.updateSystemDownloadState(
-                    id = id,
-                    downloadedBytes = downloadedBytes,
-                    totalBytes = totalBytes,
-                    status = DownloadStatus.DOWNLOADING.name,
-                    errorMessage = null,
-                    localFilePath = "",
-                    fileUri = ""
-                )
-            }
-        )
-
-        when (hlsResult) {
-            is HlsDownloadResult.Success -> {
-                val grantedFolderUri = settingsDataStore.storageFolderUriFlow.first()
-                val exportedUri = StorageAccessHelper.exportToGrantedFolder(
-                    context = context,
-                    savedUri = grantedFolderUri,
-                    sourceUriString = hlsResult.fileUri,
-                    sourceFilePath = hlsResult.localFilePath,
-                    fileName = fileName
-                )
-                downloadDao.updateSystemDownloadState(
-                    id = id,
-                    downloadedBytes = hlsResult.totalBytes,
-                    totalBytes = hlsResult.totalBytes,
-                    status = DownloadStatus.COMPLETED.name,
-                    errorMessage = null,
-                    localFilePath = hlsResult.localFilePath,
-                    fileUri = exportedUri?.toString() ?: hlsResult.fileUri
-                )
-            }
-            is HlsDownloadResult.Failure -> {
-                downloadDao.updateSystemDownloadState(
-                    id = id,
-                    downloadedBytes = 0L,
-                    totalBytes = 0L,
-                    status = DownloadStatus.FAILED.name,
-                    errorMessage = hlsResult.reason,
-                    localFilePath = "",
-                    fileUri = ""
-                )
+                return
             }
         }
-    }
 
-    private suspend fun enqueueResolvedDownload(
-        id: String,
-        request: DownloadRequest,
-        resolvedResult: StreamResolutionResult.Available
-    ) {
         val existing = downloadDao.getById(id)
         if (existing != null && existing.systemDownloadId > 0L) {
             runCatching { downloadManager?.remove(existing.systemDownloadId) }
@@ -466,69 +248,31 @@ class DownloadRepository(
             runCatching { File(existing.localFilePath).takeIf { it.exists() }?.delete() }
         }
 
-        val resolvedUrl = resolvedResult.url.trim()
-        val effectiveHeaders = mergeHeaders(resolvedResult.headers, request.customHeaders)
-        val headersJson = effectiveHeaders.toJsonString()
-
         val dm = downloadManager
         if (dm == null) {
-            Log.e(TAG, "DownloadManager system service unavailable for id=$id")
-            downloadDao.upsert(
-                DownloadEntity(
-                    id = id,
-                    tmdbId = request.tmdbId,
-                    mediaType = request.mediaType,
-                    title = request.title,
-                    releaseYear = request.releaseYear,
-                    posterPath = request.posterPath,
-                    backdropPath = request.backdropPath,
-                    season = request.season,
-                    episode = request.episode,
-                    episodeTitle = request.episodeTitle,
-                    quality = request.quality.label,
-                    sourceUrl = resolvedUrl,
-                    headersJson = headersJson,
-                    localFilePath = "",
-                    fileUri = "",
-                    status = DownloadStatus.FAILED.name,
-                    errorMessage = "Android DownloadManager service is unavailable on this device.",
-                    systemDownloadId = -1L
-                )
+            markFailed(
+                id = id,
+                request = request,
+                sourceUrl = resolvedUrl,
+                errorMessage = "Android DownloadManager service is unavailable on this device."
             )
             return
         }
 
-        val fileName = DownloadFilenameFormatter.format(
-            mediaType = request.mediaType,
-            title = request.title,
-            releaseYear = request.releaseYear,
-            season = request.season,
-            episode = request.episode,
-            quality = request.quality
-        )
-        val subPath = "SVTV/$fileName"
-        val notificationTitle = if (request.mediaType == "tv" && request.season != null && request.episode != null) {
-            val s = request.season.toString().padStart(2, '0')
-            val e = request.episode.toString().padStart(2, '0')
-            "${request.title} · S${s}E${e}"
-        } else {
-            request.title
-        }
+        val fileName = resolveOutputFilename(request, resolvedUrl)
+        val subPath = "$DOWNLOAD_SUBFOLDER/$fileName"
 
         try {
             val dmRequest = DownloadManager.Request(Uri.parse(resolvedUrl)).apply {
-                setTitle(notificationTitle)
-                setDescription("SVTV · $fileName")
+                setTitle(request.title.ifBlank { fileName })
+                setDescription("$DOWNLOAD_SUBFOLDER/$fileName")
                 setMimeType("video/mp4")
                 setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                 setAllowedOverMetered(true)
                 setAllowedOverRoaming(true)
-                effectiveHeaders.toHeaderMap().forEach { (key, value) ->
-                    addRequestHeader(key, value)
-                }
             }
 
-            val plannedPath = configureMoviesDestination(dmRequest, subPath, fileName)
+            val plannedPath = configureDestination(dmRequest, subPath, fileName)
             val systemId = dm.enqueue(dmRequest)
             Log.i(TAG, "Enqueued DownloadManager id=$systemId url=$resolvedUrl dest=$plannedPath")
 
@@ -546,7 +290,7 @@ class DownloadRepository(
                     episodeTitle = request.episodeTitle,
                     quality = request.quality.label,
                     sourceUrl = resolvedUrl,
-                    headersJson = headersJson,
+                    headersJson = "",
                     localFilePath = plannedPath,
                     fileUri = "",
                     downloadedBytes = 0L,
@@ -556,47 +300,79 @@ class DownloadRepository(
                     systemDownloadId = systemId
                 )
             )
+            ensurePollingLoop()
         } catch (e: Exception) {
             Log.e(TAG, "Exception queuing DownloadManager for id=$id url=$resolvedUrl", e)
-            downloadDao.upsert(
-                DownloadEntity(
-                    id = id,
-                    tmdbId = request.tmdbId,
-                    mediaType = request.mediaType,
-                    title = request.title,
-                    releaseYear = request.releaseYear,
-                    posterPath = request.posterPath,
-                    backdropPath = request.backdropPath,
-                    season = request.season,
-                    episode = request.episode,
-                    episodeTitle = request.episodeTitle,
-                    quality = request.quality.label,
-                    sourceUrl = resolvedUrl,
-                    headersJson = headersJson,
-                    localFilePath = "",
-                    fileUri = "",
-                    downloadedBytes = 0L,
-                    totalBytes = 0L,
-                    status = DownloadStatus.FAILED.name,
-                    errorMessage = e.localizedMessage ?: "Failed to queue download in Android DownloadManager.",
-                    systemDownloadId = -1L
-                )
+            markFailed(
+                id = id,
+                request = request,
+                sourceUrl = resolvedUrl,
+                errorMessage = e.localizedMessage ?: "Failed to queue download in Android DownloadManager."
             )
         }
     }
 
-    private fun configureMoviesDestination(
+    private suspend fun markFailed(
+        id: String,
+        request: DownloadRequest,
+        sourceUrl: String,
+        errorMessage: String
+    ) {
+        downloadDao.upsert(
+            DownloadEntity(
+                id = id,
+                tmdbId = request.tmdbId,
+                mediaType = request.mediaType,
+                title = request.title,
+                releaseYear = request.releaseYear,
+                posterPath = request.posterPath,
+                backdropPath = request.backdropPath,
+                season = request.season,
+                episode = request.episode,
+                episodeTitle = request.episodeTitle,
+                quality = request.quality.label,
+                sourceUrl = sourceUrl,
+                headersJson = "",
+                localFilePath = "",
+                fileUri = "",
+                downloadedBytes = 0L,
+                totalBytes = 0L,
+                status = DownloadStatus.FAILED.name,
+                errorMessage = errorMessage,
+                systemDownloadId = -1L
+            )
+        )
+    }
+
+    private fun resolveOutputFilename(request: DownloadRequest, resolvedUrl: String): String {
+        val archiveId = request.archiveIdentifier?.takeIf { it.isNotBlank() }
+        return when {
+            archiveId != null -> DownloadFilenameFormatter.formatArchiveFilename(archiveId)
+            resolvedUrl == SampleStreamCatalog.DEFAULT_SAMPLE_MP4 ->
+                SampleStreamCatalog.DEFAULT_SAMPLE_FILENAME
+            else -> DownloadFilenameFormatter.format(
+                mediaType = request.mediaType,
+                title = request.title,
+                releaseYear = request.releaseYear,
+                season = request.season,
+                episode = request.episode,
+                quality = request.quality
+            )
+        }
+    }
+
+    private fun configureDestination(
         dmRequest: DownloadManager.Request,
         subPath: String,
         fileName: String
     ): String {
-        val canWritePublicMovies =
+        val canWritePublicDownloads =
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ||
                 StorageAccessHelper.hasLegacyWritePermission(context)
 
-        if (canWritePublicMovies) {
-            val publicMoviesDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES)
-            val targetSubdirFile = File(publicMoviesDir, subPath)
+        if (canWritePublicDownloads) {
+            val publicDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+            val targetSubdirFile = File(publicDir, subPath)
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
                 runCatching {
                     targetSubdirFile.parentFile?.mkdirs()
@@ -604,42 +380,25 @@ class DownloadRepository(
                 }
             }
             try {
-                dmRequest.setDestinationInExternalPublicDir(Environment.DIRECTORY_MOVIES, subPath)
+                dmRequest.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, subPath)
                 return targetSubdirFile.absolutePath
             } catch (subDirError: Exception) {
-                Log.w(TAG, "Public Movies/SVTV destination failed, trying Movies root: ${subDirError.message}")
+                Log.w(TAG, "Public $subPath destination failed, trying Downloads root: ${subDirError.message}")
                 try {
-                    dmRequest.setDestinationInExternalPublicDir(Environment.DIRECTORY_MOVIES, fileName)
-                    return File(publicMoviesDir, fileName).absolutePath
+                    dmRequest.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+                    return File(publicDir, fileName).absolutePath
                 } catch (rootError: Exception) {
-                    Log.w(TAG, "Public Movies root destination failed, falling back to app Movies dir: ${rootError.message}")
+                    Log.w(TAG, "Public Downloads root failed, falling back to app external Downloads: ${rootError.message}")
                 }
             }
         }
 
-        val appMoviesDir = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES)
-        val fallbackTarget = File(appMoviesDir, subPath)
+        val appDownloadsDir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+        val fallbackTarget = File(appDownloadsDir, subPath)
         fallbackTarget.parentFile?.mkdirs()
         if (fallbackTarget.exists()) fallbackTarget.delete()
-        dmRequest.setDestinationInExternalFilesDir(context, Environment.DIRECTORY_MOVIES, subPath)
+        dmRequest.setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS, subPath)
         return fallbackTarget.absolutePath
-    }
-
-    private fun mergeHeaders(
-        primary: CustomHeaderConfig,
-        secondary: CustomHeaderConfig
-    ): CustomHeaderConfig {
-        val mergedUa = primary.userAgent.ifBlank { secondary.userAgent }
-            .ifBlank { CustomHeaderConfig.MOBILE_CHROME_UA }
-        val mergedReferer = primary.referer.ifBlank { secondary.referer }
-        val mergedExtra = listOf(secondary.extraHeadersRaw, primary.extraHeadersRaw)
-            .filter { it.isNotBlank() }
-            .joinToString("\n")
-        return CustomHeaderConfig(
-            referer = mergedReferer,
-            userAgent = mergedUa,
-            extraHeadersRaw = mergedExtra
-        )
     }
 
     private fun ensurePollingLoop() {
@@ -739,16 +498,20 @@ class DownloadRepository(
                         val finalSize = maxOf(bytesSoFar, totalBytes)
 
                         val grantedFolderUri = settingsDataStore.storageFolderUriFlow.first()
-                        val quality = DownloadQuality.entries.firstOrNull { it.label == entity.quality }
-                            ?: DownloadQuality.HD_720
-                        val exportName = DownloadFilenameFormatter.format(
-                            mediaType = entity.mediaType,
-                            title = entity.title,
-                            releaseYear = entity.releaseYear,
-                            season = entity.season,
-                            episode = entity.episode,
-                            quality = quality
-                        )
+                        val exportName = entity.localFilePath.substringAfterLast('/', "")
+                            .takeIf { it.endsWith(".mp4", ignoreCase = true) }
+                            ?: if (entity.mediaType == "archive") {
+                                DownloadFilenameFormatter.formatArchiveFilename(entity.id.removePrefix("archive_"))
+                            } else {
+                                DownloadFilenameFormatter.format(
+                                    mediaType = entity.mediaType,
+                                    title = entity.title,
+                                    releaseYear = entity.releaseYear,
+                                    season = entity.season,
+                                    episode = entity.episode
+                                )
+                            }
+
                         val exportedUri = StorageAccessHelper.exportToGrantedFolder(
                             context = context,
                             savedUri = grantedFolderUri,
@@ -816,6 +579,18 @@ class DownloadRepository(
 
     companion object {
         private const val TAG = "SVTVDownload"
+        const val DOWNLOAD_SUBFOLDER = "StreamVaultDownloads"
+
+        fun isDirectMp4Url(rawUrl: String?): Boolean {
+            val trimmed = rawUrl.orEmpty().trim()
+            if (!trimmed.startsWith("https://", ignoreCase = true) &&
+                !trimmed.startsWith("http://", ignoreCase = true)
+            ) {
+                return false
+            }
+            val pathWithoutQuery = trimmed.substringBefore('?').substringBefore('#')
+            return pathWithoutQuery.endsWith(".mp4", ignoreCase = true)
+        }
 
         fun formatDownloadManagerReason(reason: Int): String {
             return when (reason) {
@@ -824,29 +599,29 @@ class DownloadRepository(
                 DownloadManager.ERROR_CANNOT_RESUME ->
                     "Android DownloadManager could not resume this stream (code $reason)."
                 DownloadManager.ERROR_DEVICE_NOT_FOUND ->
-                    "External Movies storage volume is not available (code $reason)."
+                    "External Downloads storage volume is not available (code $reason)."
                 DownloadManager.ERROR_FILE_ALREADY_EXISTS ->
-                    "Destination file already exists in Movies/SVTV (code $reason)."
+                    "Destination file already exists in $DOWNLOAD_SUBFOLDER (code $reason)."
                 DownloadManager.ERROR_FILE_ERROR ->
-                    "Storage write error while saving to Movies/SVTV (code $reason)."
+                    "Storage write error while saving to $DOWNLOAD_SUBFOLDER (code $reason)."
                 DownloadManager.ERROR_HTTP_DATA_ERROR ->
-                    "Network or HTTP data error while transferring video (code $reason)."
+                    "Network or HTTP data error while transferring MP4 video (code $reason)."
                 DownloadManager.ERROR_INSUFFICIENT_SPACE ->
                     "Insufficient storage space on device (code $reason)."
                 DownloadManager.ERROR_TOO_MANY_REDIRECTS ->
-                    "Too many HTTP redirects from stream host (code $reason)."
+                    "Too many HTTP redirects from media host (code $reason)."
                 DownloadManager.ERROR_UNHANDLED_HTTP_CODE ->
-                    "Stream server returned an unhandled HTTP status code (code $reason)."
+                    "Media server returned an unhandled HTTP status code (code $reason)."
                 403 ->
-                    "Stream host refused access (HTTP 403)."
+                    "Media host refused access (HTTP 403)."
                 404 ->
-                    "Media file not found on stream host (HTTP 404)."
+                    "MP4 file not found on host (HTTP 404)."
                 410 ->
-                    "Stream link expired or is no longer available (HTTP 410)."
+                    "Media link expired or is no longer available (HTTP 410)."
                 in 400..499 ->
-                    "Stream host rejected download request (HTTP $reason)."
+                    "Media host rejected download request (HTTP $reason)."
                 in 500..599 ->
-                    "Stream host server error (HTTP $reason)."
+                    "Media host server error (HTTP $reason)."
                 else ->
                     "Android DownloadManager failed (COLUMN_REASON $reason)."
             }

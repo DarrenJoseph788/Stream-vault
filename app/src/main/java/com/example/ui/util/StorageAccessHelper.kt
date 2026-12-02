@@ -72,34 +72,36 @@ object StorageAccessHelper {
         return runCatching {
             DocumentsContract.buildDocumentUri(
                 "com.android.externalstorage.documents",
-                "primary:Movies"
+                "primary:Download"
             )
         }.getOrNull()
     }
 
     fun formatGrantedFolderName(savedUri: String): String {
         if (savedUri.isBlank()) return "Not Granted"
-        if (savedUri == LEGACY_PUBLIC_DOWNLOADS) return "Movies/SVTV"
+        if (savedUri == LEGACY_PUBLIC_DOWNLOADS) return "StreamVaultDownloads"
         val decoded = Uri.decode(savedUri)
         val treePart = decoded.substringAfter("/tree/", missingDelimiterValue = decoded)
         val afterColon = treePart.substringAfter(":", missingDelimiterValue = treePart)
         return afterColon.ifBlank { "Phone Storage" }
     }
 
-    fun isMoviesRootFolder(savedUri: String): Boolean {
+    fun isDefaultDownloadsFolder(savedUri: String): Boolean {
         val label = formatGrantedFolderName(savedUri).trimEnd('/')
-        return label.equals("Movies", ignoreCase = true) ||
-            label.equals("Movies/SVTV", ignoreCase = true)
+        return label.equals("Download", ignoreCase = true) ||
+            label.equals("Downloads", ignoreCase = true) ||
+            label.equals("StreamVaultDownloads", ignoreCase = true) ||
+            label.equals("Download/StreamVaultDownloads", ignoreCase = true)
     }
 
     fun listVideosInGrantedFolder(context: Context, savedUri: String): List<LocalFolderVideo> {
         if (savedUri.isBlank()) return emptyList()
         if (savedUri == LEGACY_PUBLIC_DOWNLOADS || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && !savedUri.startsWith("content://")) {
-            val svtvDir = File(
-                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES),
-                "SVTV"
+            val downloadsDir = File(
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                "StreamVaultDownloads"
             )
-            return svtvDir.listFiles()
+            return downloadsDir.listFiles()
                 ?.filter { file -> file.isFile && file.extension.lowercase() in VIDEO_EXTENSIONS }
                 ?.sortedBy { it.name.lowercase() }
                 ?.map { file ->
@@ -164,7 +166,7 @@ object StorageAccessHelper {
         sourceFilePath: String,
         fileName: String
     ): Uri? {
-        if (!hasPersistedSafGrant(context, savedUri) || isMoviesRootFolder(savedUri)) {
+        if (!hasPersistedSafGrant(context, savedUri) || isDefaultDownloadsFolder(savedUri)) {
             return null
         }
         val treeUri = runCatching { Uri.parse(savedUri) }.getOrNull() ?: return null

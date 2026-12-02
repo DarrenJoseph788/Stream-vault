@@ -3,6 +3,7 @@ package com.example.data.local
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 import com.example.data.model.TmdbMediaItem
+import com.example.data.model.resolveTmdbOrFullImageUrl
 
 @Entity(tableName = "watchlist")
 data class WatchlistEntity(
@@ -17,21 +18,31 @@ data class WatchlistEntity(
     val releaseYear: String,
     val addedAt: Long = System.currentTimeMillis()
 ) {
+    val archiveIdentifier: String?
+        get() = if (mediaType == "archive") uniqueKey.removePrefix("archive_") else null
+
     fun toMediaItem(): TmdbMediaItem = TmdbMediaItem(
         id = tmdbId,
-        title = if (mediaType == "movie") title else null,
+        title = if (mediaType != "tv") title else null,
         name = if (mediaType == "tv") title else null,
         overview = overview,
         posterPath = posterPath,
         backdropPath = backdropPath,
-        releaseDate = if (mediaType == "movie") releaseYear else null,
+        releaseDate = if (mediaType != "tv") releaseYear else null,
         firstAirDate = if (mediaType == "tv") releaseYear else null,
         voteAverage = voteAverage,
-        mediaType = mediaType
+        mediaType = mediaType,
+        archiveIdentifier = archiveIdentifier
     )
 
     companion object {
-        fun keyFor(mediaType: String, tmdbId: Int): String = "${mediaType}_$tmdbId"
+        fun keyFor(mediaType: String, tmdbId: Int, archiveIdentifier: String? = null): String {
+            return if (mediaType == "archive" && !archiveIdentifier.isNullOrBlank()) {
+                "archive_$archiveIdentifier"
+            } else {
+                "${mediaType}_$tmdbId"
+            }
+        }
     }
 }
 
@@ -81,22 +92,30 @@ data class DownloadEntity(
         get() = (progressFraction * 100).toInt()
 
     val posterUrl: String?
-        get() = posterPath?.let { "https://image.tmdb.org/t/p/w500$it" }
+        get() = resolveTmdbOrFullImageUrl(posterPath, size = "w500")
 
     val displaySubtitle: String
-        get() = if (mediaType == "tv" && season != null && episode != null) {
-            val epPart = episodeTitle?.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
-            "S${season.toString().padStart(2, '0')}E${episode.toString().padStart(2, '0')}$epPart"
-        } else {
-            "Movie · $quality"
+        get() = when {
+            mediaType == "archive" -> "Archive.org · Free Movie"
+            mediaType == "tv" && season != null && episode != null -> {
+                val epPart = episodeTitle?.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
+                "S${season.toString().padStart(2, '0')}E${episode.toString().padStart(2, '0')}$epPart"
+            }
+            else -> "Movie · $quality"
         }
 
     companion object {
-        fun buildId(mediaType: String, tmdbId: Int, season: Int? = null, episode: Int? = null): String {
-            return if (mediaType == "tv" && season != null && episode != null) {
-                "tv_${tmdbId}_s${season}_e${episode}"
-            } else {
-                "${mediaType}_${tmdbId}"
+        fun buildId(
+            mediaType: String,
+            tmdbId: Int,
+            season: Int? = null,
+            episode: Int? = null,
+            archiveIdentifier: String? = null
+        ): String {
+            return when {
+                mediaType == "archive" && !archiveIdentifier.isNullOrBlank() -> "archive_$archiveIdentifier"
+                mediaType == "tv" && season != null && episode != null -> "tv_${tmdbId}_s${season}_e${episode}"
+                else -> "${mediaType}_${tmdbId}"
             }
         }
     }

@@ -475,14 +475,16 @@ fun HeroBanner(
                                 .height(48.dp)
                                 .testTag("hero_watch_button")
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.PlayArrow,
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
+                            if (item.isArchiveItem) {
+                                Icon(
+                                    imageVector = Icons.Filled.PlayArrow,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                            }
                             Text(
-                                text = "Play",
+                                text = if (item.isArchiveItem) "Play" else "View Details",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold
                             )
@@ -516,21 +518,23 @@ fun HeroBanner(
                             }
                         }
 
-                        Surface(
-                            onClick = { onDownloadClick(item) },
-                            shape = CircleShape,
-                            color = AppleFrostedPill,
-                            border = BorderStroke(1.dp, AppleFrostedBorder),
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("hero_download_button")
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Filled.Download,
-                                    contentDescription = "Download offline",
-                                    tint = ApplePureWhite
-                                )
+                        if (item.isArchiveItem) {
+                            Surface(
+                                onClick = { onDownloadClick(item) },
+                                shape = CircleShape,
+                                color = AppleFrostedPill,
+                                border = BorderStroke(1.dp, AppleFrostedBorder),
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("hero_download_button")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Download,
+                                        contentDescription = "Download offline",
+                                        tint = ApplePureWhite
+                                    )
+                                }
                             }
                         }
                     }
@@ -646,7 +650,7 @@ fun MediaCarouselRow(
         ) {
             items(
                 items = items,
-                key = { "${it.resolvedMediaType()}_${it.id}" }
+                key = { it.archiveIdentifier ?: "${it.resolvedMediaType()}_${it.id}" }
             ) { item ->
                 MediaLandscapeCard(
                     item = item,
@@ -738,7 +742,7 @@ fun MediaLandscapeCard(
                 indication = androidx.compose.material3.ripple(color = ApplePureWhite),
                 onClick = onClick
             )
-            .testTag("media_card_${mediaType}_${item.id}"),
+            .testTag("media_card_${item.archiveIdentifier ?: "${mediaType}_${item.id}"}"),
         verticalArrangement = Arrangement.spacedBy(7.dp)
     ) {
         // Pure clean 16:9 widescreen artwork without overlay clutter

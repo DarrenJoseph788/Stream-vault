@@ -117,7 +117,7 @@ fun DownloadsScreen(
                     color = AppleTextPrimary
                 )
                 Text(
-                    text = "Android DownloadManager · Movies/SVTV/",
+                    text = "Android DownloadManager · StreamVaultDownloads/",
                     style = MaterialTheme.typography.bodyMedium,
                     color = AppleTextSecondary
                 )
@@ -203,7 +203,7 @@ fun DownloadsScreen(
             EmptyStateView(
                 icon = Icons.Outlined.DownloadForOffline,
                 title = "No Offline Downloads",
-                subtitle = "Tap Test MP4 above to try a sample download immediately, or tap Download on any available movie or TV episode.",
+                subtitle = "Tap Test MP4 above to download Big Buck Bunny directly, or tap Download on any Free Movie from Archive.org.",
                 actionLabel = "Test Sample MP4",
                 onAction = onTestSampleMp4
             )
@@ -276,7 +276,7 @@ fun DownloadsScreen(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = "Downloads resolve automatically and are queued via Android's native DownloadManager to Movies/SVTV/ for offline Media3 playback.",
+                                text = "Direct .mp4 downloads are queued via Android's native DownloadManager to StreamVaultDownloads/ for offline Media3 playback.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = AppleTextSecondary
                             )
@@ -535,10 +535,14 @@ private fun DownloadItemCard(
                         )
                     }
 
-                    val fileNameLabel = remember(item.localFilePath, item.title, item.releaseYear, item.quality, item.season, item.episode) {
+                    val fileNameLabel = remember(item.id, item.localFilePath, item.title, item.releaseYear, item.quality, item.season, item.episode) {
                         val existingFileName = item.localFilePath.substringAfterLast('/', "").trim()
                         if (existingFileName.endsWith(".mp4", ignoreCase = true)) {
                             existingFileName
+                        } else if (item.mediaType == "archive" || item.id.startsWith("archive_")) {
+                            com.example.ui.util.DownloadFilenameFormatter.formatArchiveFilename(
+                                item.id.removePrefix("archive_")
+                            )
                         } else {
                             com.example.ui.util.DownloadFilenameFormatter.format(
                                 mediaType = item.mediaType,
@@ -553,7 +557,7 @@ private fun DownloadItemCard(
                         }
                     }
                     Text(
-                        text = "Movies/SVTV/$fileNameLabel",
+                        text = "StreamVaultDownloads/$fileNameLabel",
                         style = MaterialTheme.typography.labelSmall,
                         color = AppleTextSecondary,
                         maxLines = 1,
@@ -725,7 +729,7 @@ private fun PhoneStorageAccessCard(
                     text = if (hasStorageAccess) {
                         "Folder: $grantedFolderLabel"
                     } else {
-                        "Tap Allow Access to grant SVTV permission to your phone's Movies folder."
+                        "Tap Allow Access to grant SVTV permission to your phone's Downloads folder."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = AppleTextSecondary,

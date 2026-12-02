@@ -7,11 +7,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.DownloadEntity
 import com.example.data.local.SettingsDataStore
-import com.example.data.model.CustomHeaderConfig
-import com.example.data.model.CustomHeaderPreset
 import com.example.data.model.DownloadQuality
-import com.example.data.remote.MediaStreamResolver
-import com.example.data.remote.StreamResolutionResult
 import com.example.data.repository.DownloadRepository
 import com.example.data.repository.DownloadRequest
 import com.example.ui.util.LocalFolderVideo
@@ -36,12 +32,6 @@ class DownloadsViewModel(
 
     val totalStorageBytes: StateFlow<Long> = downloadRepository.totalStorageBytes
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
-
-    val lastCustomHeaders: StateFlow<CustomHeaderConfig> = settingsDataStore.lastCustomHeadersFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), CustomHeaderConfig())
-
-    val headerPresets: StateFlow<List<CustomHeaderPreset>> = settingsDataStore.customHeaderPresetsFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val storageFolderUri: StateFlow<String> = settingsDataStore.storageFolderUriFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, "")
@@ -102,11 +92,9 @@ class DownloadsViewModel(
         releaseYear: String = "",
         posterPath: String?,
         backdropPath: String?,
-        season: Int? = null,
-        episode: Int? = null,
-        episodeTitle: String? = null,
         quality: DownloadQuality = DownloadQuality.HD_720,
-        explicitUrlHint: String = "",
+        directMp4Url: String = "",
+        archiveIdentifier: String? = null,
         onFeedback: (String) -> Unit
     ) {
         viewModelScope.launch {
@@ -118,84 +106,12 @@ class DownloadsViewModel(
                     releaseYear = releaseYear,
                     posterPath = posterPath,
                     backdropPath = backdropPath,
-                    season = season,
-                    episode = episode,
-                    episodeTitle = episodeTitle,
                     quality = quality,
-                    sourceUrl = explicitUrlHint
+                    sourceUrl = directMp4Url,
+                    archiveIdentifier = archiveIdentifier
                 )
             )
             onFeedback(msg)
-        }
-    }
-
-    fun triggerBackgroundBulkDownload(
-        requests: List<DownloadRequest>,
-        onFeedback: (String) -> Unit
-    ) {
-        viewModelScope.launch {
-            val msg = downloadRepository.autoBulkDownload(requests)
-            onFeedback(msg)
-        }
-    }
-
-    suspend fun resolveStream(
-        tmdbId: Int,
-        mediaType: String,
-        season: Int? = null,
-        episode: Int? = null,
-        quality: DownloadQuality = DownloadQuality.HD_720,
-        explicitUrlHint: String? = null
-    ): StreamResolutionResult {
-        return downloadRepository.resolveStream(
-            tmdbId = tmdbId,
-            mediaType = mediaType,
-            season = season,
-            episode = episode,
-            quality = quality,
-            explicitUrlHint = explicitUrlHint
-        )
-    }
-
-    fun startDownload(
-        tmdbId: Int,
-        mediaType: String,
-        title: String,
-        releaseYear: String = "",
-        posterPath: String?,
-        backdropPath: String?,
-        season: Int? = null,
-        episode: Int? = null,
-        episodeTitle: String? = null,
-        quality: DownloadQuality,
-        sourceUrl: String = "",
-        customHeaders: CustomHeaderConfig = MediaStreamResolver.defaultMediaHeaders()
-    ): String {
-        return downloadRepository.startDownload(
-            DownloadRequest(
-                tmdbId = tmdbId,
-                mediaType = mediaType,
-                title = title,
-                releaseYear = releaseYear,
-                posterPath = posterPath,
-                backdropPath = backdropPath,
-                season = season,
-                episode = episode,
-                episodeTitle = episodeTitle,
-                quality = quality,
-                sourceUrl = sourceUrl,
-                customHeaders = customHeaders
-            )
-        )
-    }
-
-    fun startBulkDownloads(requests: List<DownloadRequest>): Int {
-        return downloadRepository.startBulkDownloads(requests)
-    }
-
-    fun deleteHeaderPreset(presetId: String) {
-        viewModelScope.launch {
-            settingsDataStore.deleteHeaderPreset(presetId)
         }
     }
 

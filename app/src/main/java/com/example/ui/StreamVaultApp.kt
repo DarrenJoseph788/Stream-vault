@@ -30,13 +30,11 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Movie
-import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Movie
-import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.Tv
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
@@ -92,7 +90,6 @@ import com.example.ui.components.StreamVaultSettingsDialog
 import com.example.ui.components.StreamVaultTopBar
 import com.example.ui.screens.DetailScreen
 import com.example.ui.screens.DownloadsScreen
-import com.example.ui.screens.FreeToWatchScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.MoviesScreen
 import com.example.ui.screens.StreamPlayerScreen
@@ -121,7 +118,6 @@ private enum class TopLevelTab(
     val unselectedIcon: ImageVector
 ) {
     HOME("home", "Home", "Home", Icons.Filled.Home, Icons.Outlined.Home),
-    FREE("free", "Free to Watch", "Free", Icons.Filled.PlayCircle, Icons.Outlined.PlayCircle),
     MOVIES("movies", "Movies", "Movies", Icons.Filled.Movie, Icons.Outlined.Movie),
     TV("tv", "TV Shows", "TV", Icons.Filled.Tv, Icons.Outlined.Tv),
     WATCHLIST("watchlist", "Watchlist", "Up Next", Icons.Filled.Bookmark, Icons.Outlined.BookmarkBorder),
@@ -154,17 +150,12 @@ fun StreamVaultApp(appContainer: AppContainer) {
     )
 
     val tmdbConnection by homeViewModel.tmdbConnection.collectAsStateWithLifecycle()
+    val preferredServer by homeViewModel.preferredServer.collectAsStateWithLifecycle()
     val homeState by homeViewModel.homeState.collectAsStateWithLifecycle()
-    val freeMoviesState by homeViewModel.freeMoviesState.collectAsStateWithLifecycle()
-    val freeCatalogQuery by homeViewModel.freeCatalogQuery.collectAsStateWithLifecycle()
-    val freeCatalogState by homeViewModel.freeCatalogState.collectAsStateWithLifecycle()
-    val isLoadingMoreFree by homeViewModel.isLoadingMoreFree.collectAsStateWithLifecycle()
-    val canLoadMoreFree by homeViewModel.canLoadMoreFree.collectAsStateWithLifecycle()
     val moviesState by homeViewModel.moviesState.collectAsStateWithLifecycle()
     val tvState by homeViewModel.tvState.collectAsStateWithLifecycle()
     val searchQuery by homeViewModel.searchQuery.collectAsStateWithLifecycle()
     val searchState by homeViewModel.searchState.collectAsStateWithLifecycle()
-    val freeSearchResults by homeViewModel.freeSearchResults.collectAsStateWithLifecycle()
     val watchlist by homeViewModel.watchlist.collectAsStateWithLifecycle()
 
     val downloads by downloadsViewModel.downloads.collectAsStateWithLifecycle()
@@ -180,7 +171,7 @@ fun StreamVaultApp(appContainer: AppContainer) {
     val grantedFolderLabel = remember(storageFolderUri, hasStorageAccess) {
         if (hasStorageAccess) {
             if (StorageAccessHelper.isLegacyStoragePermissionRequired() && storageFolderUri.isBlank()) {
-                "StreamVaultDownloads"
+                "Movies/SVTV"
             } else {
                 StorageAccessHelper.formatGrantedFolderName(storageFolderUri)
             }
@@ -200,7 +191,9 @@ fun StreamVaultApp(appContainer: AppContainer) {
 
     val watchlistKeys = remember(watchlist) { watchlist.map { it.uniqueKey }.toSet() }
     val activeDownloadCount = remember(downloads) {
-        downloads.count { it.downloadStatus == DownloadStatus.DOWNLOADING }
+        downloads.count {
+            it.downloadStatus == DownloadStatus.DOWNLOADING || it.downloadStatus == DownloadStatus.QUEUED
+        }
     }
     val navTabSpecs = remember { TopLevelTab.entries.map { it.toNavTabSpec() } }
 
@@ -208,7 +201,7 @@ fun StreamVaultApp(appContainer: AppContainer) {
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
     val isTopLevelRoute = TopLevelTab.entries.any { it.route == currentRoute }
-    val isPlayerRoute = currentRoute?.startsWith("player") == true
+    val isPlayerRoute = currentRoute?.startsWith("player/") == true
 
     var showSettingsDialog by remember { mutableStateOf(false) }
     var activeOfflinePlayback by remember { mutableStateOf<OfflinePlayItem?>(null) }
@@ -216,7 +209,7 @@ fun StreamVaultApp(appContainer: AppContainer) {
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
 
-    fun startDirectBackgroundDownload(target: DownloadTarget) {
+    fun startBackgroundDownload(target: DownloadTarget) {
         val existing = downloads.firstOrNull { it.id == target.downloadId }
         if (existing?.downloadStatus == DownloadStatus.COMPLETED) {
             activeOfflinePlayback = OfflinePlayItem(
@@ -233,9 +226,11 @@ fun StreamVaultApp(appContainer: AppContainer) {
             releaseYear = target.releaseYear,
             posterPath = target.posterPath,
             backdropPath = target.backdropPath,
+            season = target.season,
+            episode = target.episode,
+            episodeTitle = target.episodeTitle,
             quality = DownloadQuality.HD_720,
-            directMp4Url = target.initialStreamUrl,
-            archiveIdentifier = target.archiveIdentifier
+            directMp4Url = target.initialStreamUrl
         ) { feedback ->
             coroutineScope.launch {
                 snackbarHostState.showSnackbar(feedback)
@@ -278,7 +273,7 @@ fun StreamVaultApp(appContainer: AppContainer) {
         if (StorageAccessHelper.isLegacyStoragePermissionRequired()) {
             legacyStoragePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
         } else {
-            openDocumentTreeLauncher.launch(StorageAccessHelper.initialDownloadsTreeUri())
+            openDocumentTreeLauncher.launch(StorageAccessHelper.initialMoviesTreeUri())
         }
     }
 
@@ -292,20 +287,19 @@ fun StreamVaultApp(appContainer: AppContainer) {
         }
     }
 
-    fun navigateToDetail(mediaType: String, tmdbId: Int, archiveIdentifier: String? = null) {
-        val encodedArchiveId = Uri.encode(archiveIdentifier.orEmpty())
-        navController.navigate("detail/$mediaType/$tmdbId?archiveId=$encodedArchiveId")
+    fun navigateToDetail(mediaType: String, tmdbId: Int) {
+        navController.navigate("detail/$mediaType/$tmdbId")
     }
 
-    fun navigateToDirectPlayer(
-        url: String,
-        title: String,
-        subtitle: String
+    fun navigateToPlayer(
+        mediaType: String,
+        tmdbId: Int,
+        season: Int = 1,
+        episode: Int = 1,
+        title: String = ""
     ) {
-        val encodedUrl = Uri.encode(url)
         val encodedTitle = Uri.encode(title)
-        val encodedSubtitle = Uri.encode(subtitle)
-        navController.navigate("player?url=$encodedUrl&title=$encodedTitle&subtitle=$encodedSubtitle")
+        navController.navigate("player/$mediaType/$tmdbId?season=$season&episode=$episode&title=$encodedTitle")
     }
 
     BoxWithConstraints(
@@ -313,7 +307,7 @@ fun StreamVaultApp(appContainer: AppContainer) {
             .fillMaxSize()
             .background(AppleObsidian)
     ) {
-        val useWideInlineTabs = maxWidth >= 840.dp
+        val useWideInlineTabs = maxWidth >= 700.dp
 
         Scaffold(
             containerColor = AppleObsidian,
@@ -381,20 +375,19 @@ fun StreamVaultApp(appContainer: AppContainer) {
                         HomeScreen(
                             hasApiKey = tmdbConnection.isConfigured,
                             homeState = homeState,
-                            freeMoviesState = freeMoviesState,
                             searchQuery = searchQuery,
                             searchState = searchState,
-                            freeSearchResults = freeSearchResults,
                             watchlistKeys = watchlistKeys,
                             onOpenSettings = { showSettingsDialog = true },
                             onRetry = homeViewModel::refreshCatalogs,
-                            onRetryFreeMovies = homeViewModel::refreshFreeMovies,
-                            onSeeAllFreeMovies = { navigateToTab(TopLevelTab.FREE.route) },
                             onItemClick = { item ->
-                                navigateToDetail(
+                                navigateToDetail(item.resolvedMediaType(), item.id)
+                            },
+                            onWatchNow = { item ->
+                                navigateToPlayer(
                                     mediaType = item.resolvedMediaType(),
                                     tmdbId = item.id,
-                                    archiveIdentifier = item.archiveIdentifier
+                                    title = item.displayTitle
                                 )
                             },
                             onToggleWatchlist = { item, saved ->
@@ -404,24 +397,17 @@ fun StreamVaultApp(appContainer: AppContainer) {
                                         if (saved) "Removed from Up Next" else "Added to Up Next"
                                     )
                                 }
-                            }
-                        )
-                    }
-
-                    composable(TopLevelTab.FREE.route) {
-                        FreeToWatchScreen(
-                            freeCatalogState = freeCatalogState,
-                            query = freeCatalogQuery,
-                            isLoadingMore = isLoadingMoreFree,
-                            canLoadMore = canLoadMoreFree,
-                            onQueryChange = homeViewModel::updateFreeCatalogQuery,
-                            onRetry = homeViewModel::refreshFreeMovies,
-                            onLoadMore = homeViewModel::loadNextFreeCatalogPage,
-                            onItemClick = { item ->
-                                navigateToDetail(
-                                    mediaType = "archive",
-                                    tmdbId = item.id,
-                                    archiveIdentifier = item.archiveIdentifier
+                            },
+                            onDownloadClick = { item ->
+                                startBackgroundDownload(
+                                    DownloadTarget(
+                                        tmdbId = item.id,
+                                        mediaType = item.resolvedMediaType(),
+                                        title = item.displayTitle,
+                                        releaseYear = item.releaseYear,
+                                        posterPath = item.posterPath,
+                                        backdropPath = item.backdropPath
+                                    )
                                 )
                             }
                         )
@@ -451,11 +437,7 @@ fun StreamVaultApp(appContainer: AppContainer) {
                         WatchlistScreen(
                             watchlist = watchlist,
                             onItemClick = { item ->
-                                navigateToDetail(
-                                    mediaType = item.resolvedMediaType(),
-                                    tmdbId = item.id,
-                                    archiveIdentifier = item.archiveIdentifier
-                                )
+                                navigateToDetail(item.resolvedMediaType(), item.id)
                             },
                             onRemove = { key ->
                                 homeViewModel.removeFromWatchlist(key)
@@ -492,44 +474,37 @@ fun StreamVaultApp(appContainer: AppContainer) {
                             onDelete = downloadsViewModel::deleteDownload,
                             onClearAll = downloadsViewModel::clearAllDownloads,
                             onTestSampleMp4 = {
-                                startDirectBackgroundDownload(
+                                startBackgroundDownload(
                                     DownloadTarget(
                                         tmdbId = 999001,
                                         mediaType = "movie",
-                                        title = "Big Buck Bunny (Sample)",
-                                        releaseYear = "2008",
+                                        title = "For Bigger Blazes (Sample)",
+                                        releaseYear = "2024",
                                         posterPath = null,
                                         backdropPath = null,
                                         initialStreamUrl = SampleStreamCatalog.DEFAULT_SAMPLE_MP4
                                     )
                                 )
                             },
-                            onBrowseHome = { navigateToTab(TopLevelTab.FREE.route) }
+                            onBrowseHome = { navigateToTab(TopLevelTab.HOME.route) }
                         )
                     }
 
                     composable(
-                        route = "detail/{mediaType}/{tmdbId}?archiveId={archiveId}",
+                        route = "detail/{mediaType}/{tmdbId}",
                         arguments = listOf(
                             navArgument("mediaType") { type = NavType.StringType },
-                            navArgument("tmdbId") { type = NavType.IntType },
-                            navArgument("archiveId") {
-                                type = NavType.StringType
-                                defaultValue = ""
-                            }
+                            navArgument("tmdbId") { type = NavType.IntType }
                         )
                     ) { entry ->
                         val mediaType = entry.arguments?.getString("mediaType") ?: "movie"
                         val tmdbId = entry.arguments?.getInt("tmdbId") ?: 0
-                        val archiveId = entry.arguments?.getString("archiveId")
-                            ?.takeIf { it.isNotBlank() }
 
                         val detailViewModel: DetailViewModel = viewModel(
-                            key = "detail_${mediaType}_${tmdbId}_${archiveId.orEmpty()}",
+                            key = "detail_${mediaType}_$tmdbId",
                             factory = DetailViewModel.Factory(
                                 tmdbId = tmdbId,
                                 mediaType = mediaType,
-                                archiveIdentifier = archiveId,
                                 mediaRepository = appContainer.mediaRepository,
                                 downloadRepository = appContainer.downloadRepository,
                                 settingsDataStore = appContainer.settingsDataStore
@@ -537,29 +512,32 @@ fun StreamVaultApp(appContainer: AppContainer) {
                         )
 
                         val detailState by detailViewModel.detailState.collectAsStateWithLifecycle()
-                        val archiveMp4Url by detailViewModel.archiveMp4Url.collectAsStateWithLifecycle()
-                        val archiveStreamError by detailViewModel.archiveStreamError.collectAsStateWithLifecycle()
-                        val archiveFileSizeBytes by detailViewModel.archiveFileSizeBytes.collectAsStateWithLifecycle()
                         val episodesState by detailViewModel.episodesState.collectAsStateWithLifecycle()
                         val selectedSeason by detailViewModel.selectedSeason.collectAsStateWithLifecycle()
+                        val serverChoice by detailViewModel.preferredServer.collectAsStateWithLifecycle()
                         val isInWatchlist by detailViewModel.isInWatchlist.collectAsStateWithLifecycle()
                         val detailDownloads by detailViewModel.allDownloads.collectAsStateWithLifecycle()
 
                         DetailScreen(
                             mediaType = mediaType,
                             detailState = detailState,
-                            archiveMp4Url = archiveMp4Url,
-                            archiveStreamError = archiveStreamError,
-                            archiveFileSizeBytes = archiveFileSizeBytes,
                             episodesState = episodesState,
                             selectedSeason = selectedSeason,
+                            preferredServer = serverChoice,
                             isInWatchlist = isInWatchlist,
                             downloads = detailDownloads,
                             onBack = { navController.popBackStack() },
                             onRetry = detailViewModel::loadDetail,
                             onOpenSettings = { showSettingsDialog = true },
-                            onPlayDirectUrl = { url, title, subtitle ->
-                                navigateToDirectPlayer(url = url, title = title, subtitle = subtitle)
+                            onSelectServer = detailViewModel::selectServer,
+                            onWatchNow = { detail, season, episode ->
+                                navigateToPlayer(
+                                    mediaType = mediaType,
+                                    tmdbId = detail.id,
+                                    season = season,
+                                    episode = episode,
+                                    title = detail.displayTitle
+                                )
                             },
                             onToggleWatchlist = { detail ->
                                 val wasSaved = isInWatchlist
@@ -571,7 +549,7 @@ fun StreamVaultApp(appContainer: AppContainer) {
                                 }
                             },
                             onSelectSeason = detailViewModel::selectSeason,
-                            onRequestDownload = ::startDirectBackgroundDownload,
+                            onRequestDownload = ::startBackgroundDownload,
                             onRetryDownload = downloadsViewModel::retryDownload,
                             onPlayOffline = { entity ->
                                 activeOfflinePlayback = OfflinePlayItem(
@@ -581,40 +559,66 @@ fun StreamVaultApp(appContainer: AppContainer) {
                                 )
                             },
                             onNavigateToSimilar = { item ->
-                                navigateToDetail(
-                                    mediaType = item.resolvedMediaType(mediaType),
-                                    tmdbId = item.id,
-                                    archiveIdentifier = item.archiveIdentifier
-                                )
+                                navigateToDetail(item.resolvedMediaType(mediaType), item.id)
                             }
                         )
                     }
 
                     composable(
-                        route = "player?url={url}&title={title}&subtitle={subtitle}",
+                        route = "player/{mediaType}/{tmdbId}?season={season}&episode={episode}&title={title}",
                         arguments = listOf(
-                            navArgument("url") {
-                                type = NavType.StringType
-                                defaultValue = ""
+                            navArgument("mediaType") { type = NavType.StringType },
+                            navArgument("tmdbId") { type = NavType.IntType },
+                            navArgument("season") {
+                                type = NavType.IntType
+                                defaultValue = 1
+                            },
+                            navArgument("episode") {
+                                type = NavType.IntType
+                                defaultValue = 1
                             },
                             navArgument("title") {
-                                type = NavType.StringType
-                                defaultValue = ""
-                            },
-                            navArgument("subtitle") {
                                 type = NavType.StringType
                                 defaultValue = ""
                             }
                         )
                     ) { entry ->
-                        val streamUrl = entry.arguments?.getString("url").orEmpty()
+                        val mediaType = entry.arguments?.getString("mediaType") ?: "movie"
+                        val tmdbId = entry.arguments?.getInt("tmdbId") ?: 0
+                        val season = entry.arguments?.getInt("season") ?: 1
+                        val episode = entry.arguments?.getInt("episode") ?: 1
                         val title = entry.arguments?.getString("title").orEmpty()
-                        val subtitle = entry.arguments?.getString("subtitle").orEmpty()
 
                         StreamPlayerScreen(
-                            streamUrl = streamUrl,
+                            tmdbId = tmdbId,
+                            mediaType = mediaType,
+                            season = season,
+                            episode = episode,
                             title = title,
-                            subtitle = subtitle,
+                            initialServer = preferredServer,
+                            onSelectServer = homeViewModel::selectPreferredServer,
+                            onStreamIntercepted = { server, url, headers ->
+                                appContainer.streamResolver.cacheInterceptedStream(
+                                    mediaType = mediaType,
+                                    tmdbId = tmdbId,
+                                    season = if (mediaType == "tv") season else null,
+                                    episode = if (mediaType == "tv") episode else null,
+                                    streamUrl = url,
+                                    headers = headers,
+                                    server = server
+                                )
+                            },
+                            onRequestDownload = {
+                                startBackgroundDownload(
+                                    DownloadTarget(
+                                        tmdbId = tmdbId,
+                                        mediaType = mediaType,
+                                        title = title.ifBlank { "TMDB #$tmdbId" },
+                                        season = if (mediaType == "tv") season else null,
+                                        episode = if (mediaType == "tv") episode else null
+                                    )
+                                )
+                            },
                             onBack = { navController.popBackStack() }
                         )
                     }
@@ -651,7 +655,7 @@ fun StreamVaultApp(appContainer: AppContainer) {
             },
             text = {
                 Text(
-                    "SVTV needs permission to access your phone's Downloads folder so it can save downloaded videos to StreamVaultDownloads/ and play local files.",
+                    "SVTV needs permission to access your phone's Movies folder so it can save downloaded videos to Movies/SVTV/ and play local files.",
                     color = AppleTextSecondary
                 )
             },
@@ -716,7 +720,7 @@ private fun FloatingAppleTabBar(
         modifier = Modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 10.dp, vertical = 10.dp),
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center
     ) {
         Surface(
@@ -726,12 +730,12 @@ private fun FloatingAppleTabBar(
             shadowElevation = 14.dp,
             modifier = Modifier
                 .fillMaxWidth()
-                .widthIn(max = 580.dp)
+                .widthIn(max = 520.dp)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {

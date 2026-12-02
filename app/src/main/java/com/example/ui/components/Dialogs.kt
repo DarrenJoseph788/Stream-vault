@@ -28,7 +28,6 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Warning
@@ -84,16 +83,19 @@ data class DownloadTarget(
     val mediaType: String,
     val title: String,
     val releaseYear: String = "",
-    val posterPath: String?,
-    val backdropPath: String?,
-    val initialStreamUrl: String = "",
-    val archiveIdentifier: String? = null
+    val posterPath: String? = null,
+    val backdropPath: String? = null,
+    val season: Int? = null,
+    val episode: Int? = null,
+    val episodeTitle: String? = null,
+    val initialStreamUrl: String = ""
 ) {
     val downloadId: String
         get() = DownloadEntity.buildId(
             mediaType = mediaType,
             tmdbId = tmdbId,
-            archiveIdentifier = archiveIdentifier
+            season = season,
+            episode = episode
         )
 }
 
@@ -247,23 +249,6 @@ fun StreamVaultSettingsDialog(
                         onOpenReleaseChannel = { openExternalLink(AppUpdateChecker.CONTACT_TELEGRAM_URL) }
                     )
                 }
-
-                SettingsActionCard(
-                    icon = Icons.Filled.Public,
-                    iconTint = AppleBlue,
-                    title = stringResource(R.string.settings_archive_credit_title),
-                    subtitle = stringResource(R.string.settings_archive_credit_subtitle),
-                    trailingContent = {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                            contentDescription = null,
-                            tint = AppleTextSecondary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    },
-                    onClick = { openExternalLink("https://archive.org/details/feature_films") },
-                    modifier = Modifier.testTag("settings_archive_credit")
-                )
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),

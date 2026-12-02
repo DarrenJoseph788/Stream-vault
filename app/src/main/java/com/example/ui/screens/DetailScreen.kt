@@ -28,17 +28,17 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.OfflinePin
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -65,6 +65,7 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.local.DownloadEntity
 import com.example.data.local.DownloadStatus
+import com.example.data.model.StreamServer
 import com.example.data.model.TmdbCastMember
 import com.example.data.model.TmdbEpisode
 import com.example.data.model.TmdbMediaDetail
@@ -89,23 +90,21 @@ import com.example.ui.theme.ApplePureWhite
 import com.example.ui.theme.AppleRed
 import com.example.ui.theme.AppleTextPrimary
 import com.example.ui.theme.AppleTextSecondary
-import com.example.ui.util.formatBytes
 
 @Composable
 fun DetailScreen(
     mediaType: String,
     detailState: UiState<TmdbMediaDetail>,
-    archiveMp4Url: String?,
-    archiveStreamError: String?,
-    archiveFileSizeBytes: Long,
     episodesState: UiState<List<TmdbEpisode>>,
     selectedSeason: Int,
+    preferredServer: StreamServer,
     isInWatchlist: Boolean,
     downloads: List<DownloadEntity>,
     onBack: () -> Unit,
     onRetry: () -> Unit,
     onOpenSettings: () -> Unit,
-    onPlayDirectUrl: (url: String, title: String, subtitle: String) -> Unit,
+    onSelectServer: (StreamServer) -> Unit,
+    onWatchNow: (detail: TmdbMediaDetail, season: Int, episode: Int) -> Unit,
     onToggleWatchlist: (TmdbMediaDetail) -> Unit,
     onSelectSeason: (Int) -> Unit,
     onRequestDownload: (DownloadTarget) -> Unit,
@@ -141,13 +140,14 @@ fun DetailScreen(
             }
             is UiState.Success -> {
                 val detail = detailState.data
-                val isArchive = detail.isArchiveItem || mediaType == "archive"
-                val currentDownloadId = DownloadEntity.buildId(
-                    mediaType = if (isArchive) "archive" else mediaType,
+                val firstEpisode = (episodesState as? UiState.Success)?.data?.firstOrNull()
+                val primaryDownloadId = DownloadEntity.buildId(
+                    mediaType = mediaType,
                     tmdbId = detail.id,
-                    archiveIdentifier = detail.archiveIdentifier
+                    season = if (mediaType == "tv") selectedSeason else null,
+                    episode = if (mediaType == "tv") (firstEpisode?.episodeNumber ?: 1) else null
                 )
-                val currentDownload = downloadsMap[currentDownloadId]
+                val primaryDownload = downloadsMap[primaryDownloadId]
 
                 LazyColumn(
                     modifier = Modifier
@@ -160,79 +160,46 @@ fun DetailScreen(
                         DetailHeroHeader(
                             detail = detail,
                             mediaType = mediaType,
-                            isArchive = isArchive,
-                            archiveMp4Url = archiveMp4Url,
-                            archiveFileSizeBytes = archiveFileSizeBytes,
                             isInWatchlist = isInWatchlist,
                             onBack = onBack,
                             onWatchNow = {
-                                val mp4 = archiveMp4Url
-                                if (isArchive && !mp4.isNullOrBlank()) {
-                                    onPlayDirectUrl(
-                                        mp4,
-                                        detail.displayTitle,
-                                        detail.releaseYear
-                                    )
-                                }
+                                val epNum = if (mediaType == "tv") (firstEpisode?.episodeNumber ?: 1) else 1
+                                onWatchNow(detail, selectedSeason, epNum)
                             },
                             onToggleWatchlist = { onToggleWatchlist(detail) },
                             onDownload = {
-                                val mp4 = archiveMp4Url
-                                if (isArchive && !mp4.isNullOrBlank()) {
-                                    onRequestDownload(
-                                        DownloadTarget(
-                                            tmdbId = detail.id,
-                                            mediaType = "archive",
-                                            title = detail.displayTitle,
-                                            releaseYear = detail.releaseYear,
-                                            posterPath = detail.posterPath,
-                                            backdropPath = detail.backdropPath,
-                                            initialStreamUrl = mp4,
-                                            archiveIdentifier = detail.archiveIdentifier
-                                        )
+                                val epNum = if (mediaType == "tv") (firstEpisode?.episodeNumber ?: 1) else null
+                                val epTitle = if (mediaType == "tv") firstEpisode?.name else null
+                                onRequestDownload(
+                                    DownloadTarget(
+                                        tmdbId = detail.id,
+                                        mediaType = mediaType,
+                                        title = detail.displayTitle,
+                                        releaseYear = detail.releaseYear,
+                                        posterPath = detail.posterPath,
+                                        backdropPath = detail.backdropPath,
+                                        season = if (mediaType == "tv") selectedSeason else null,
+                                        episode = epNum,
+                                        episodeTitle = epTitle
                                     )
-                                }
+                                )
                             }
                         )
                     }
 
-                    if (isArchive && !archiveStreamError.isNullOrBlank()) {
-                        item {
-                            Surface(
-                                color = AppleRed.copy(alpha = 0.12f),
-                                shape = RoundedCornerShape(16.dp),
-                                border = BorderStroke(1.dp, AppleRed.copy(alpha = 0.45f)),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp)
-                                    .testTag("archive_stream_error_banner")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(14.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Warning,
-                                        contentDescription = null,
-                                        tint = AppleRed
-                                    )
-                                    Text(
-                                        text = archiveStreamError,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = AppleTextPrimary
-                                    )
-                                }
-                            }
-                        }
+                    item {
+                        ServerSelectionSection(
+                            selectedServer = preferredServer,
+                            onSelectServer = onSelectServer
+                        )
                     }
 
-                    if (isArchive && currentDownload != null) {
+                    if (primaryDownload != null) {
                         item {
-                            ArchiveDownloadStatusCard(
-                                download = currentDownload,
-                                onPlayOffline = { onPlayOffline(currentDownload) },
-                                onRetry = { onRetryDownload(currentDownload.id) }
+                            DetailDownloadStatusCard(
+                                download = primaryDownload,
+                                onPlayOffline = { onPlayOffline(primaryDownload) },
+                                onRetry = { onRetryDownload(primaryDownload.id) }
                             )
                         }
                     }
@@ -265,13 +232,34 @@ fun DetailScreen(
                         }
                     }
 
-                    if (!isArchive && mediaType == "tv" && detail.seasons.isNotEmpty()) {
+                    if (mediaType == "tv" && detail.seasons.isNotEmpty()) {
                         item {
                             SeasonAndEpisodesSection(
                                 detail = detail,
                                 selectedSeason = selectedSeason,
                                 episodesState = episodesState,
-                                onSelectSeason = onSelectSeason
+                                downloadsMap = downloadsMap,
+                                onSelectSeason = onSelectSeason,
+                                onPlayEpisode = { ep ->
+                                    onWatchNow(detail, ep.seasonNumber, ep.episodeNumber)
+                                },
+                                onDownloadEpisode = { ep ->
+                                    onRequestDownload(
+                                        DownloadTarget(
+                                            tmdbId = detail.id,
+                                            mediaType = "tv",
+                                            title = detail.displayTitle,
+                                            releaseYear = detail.releaseYear,
+                                            posterPath = detail.posterPath,
+                                            backdropPath = detail.backdropPath,
+                                            season = ep.seasonNumber,
+                                            episode = ep.episodeNumber,
+                                            episodeTitle = ep.name
+                                        )
+                                    )
+                                },
+                                onRetryDownload = onRetryDownload,
+                                onPlayOffline = onPlayOffline
                             )
                         }
                     }
@@ -295,6 +283,15 @@ fun DetailScreen(
                             )
                         }
                     }
+
+                    item {
+                        Text(
+                            text = stringResource(R.string.embed_disclaimer),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = AppleTextSecondary,
+                            modifier = Modifier.padding(horizontal = 16.dp)
+                        )
+                    }
                 }
             }
         }
@@ -302,7 +299,57 @@ fun DetailScreen(
 }
 
 @Composable
-private fun ArchiveDownloadStatusCard(
+private fun ServerSelectionSection(
+    selectedServer: StreamServer,
+    onSelectServer: (StreamServer) -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = "Stream Host · ${selectedServer.label}",
+            style = MaterialTheme.typography.titleMedium,
+            color = AppleTextPrimary,
+            modifier = Modifier.padding(horizontal = 16.dp)
+        )
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            items(StreamServer.entries) { server ->
+                val selected = server == selectedServer
+                FilterChip(
+                    selected = selected,
+                    onClick = { onSelectServer(server) },
+                    label = {
+                        Text(
+                            text = server.label,
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    },
+                    shape = CircleShape,
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = ApplePureWhite,
+                        selectedLabelColor = AppleObsidian,
+                        containerColor = AppleFrostedPill,
+                        labelColor = AppleTextSecondary
+                    ),
+                    border = FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = selected,
+                        borderColor = AppleFrostedBorder,
+                        selectedBorderColor = ApplePureWhite
+                    ),
+                    modifier = Modifier.testTag("detail_server_${server.name}")
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailDownloadStatusCard(
     download: DownloadEntity,
     onPlayOffline: () -> Unit,
     onRetry: () -> Unit
@@ -354,17 +401,20 @@ private fun ArchiveDownloadStatusCard(
                     Column {
                         Text(
                             text = when (download.downloadStatus) {
-                                DownloadStatus.COMPLETED -> "Downloaded Offline Copy Ready"
+                                DownloadStatus.COMPLETED -> "Offline Copy Ready"
                                 DownloadStatus.DOWNLOADING -> "Downloading (${download.progressPercent}%)"
-                                DownloadStatus.QUEUED -> "Queued for Download"
+                                DownloadStatus.QUEUED -> "Resolving & Queued"
                                 DownloadStatus.PAUSED -> "Download Paused (${download.progressPercent}%)"
-                                DownloadStatus.FAILED -> "Download Failed"
+                                DownloadStatus.FAILED -> "Download Unavailable / Failed"
                             },
                             style = MaterialTheme.typography.titleMedium,
                             color = AppleTextPrimary
                         )
+                        val fileName = download.localFilePath.substringAfterLast('/', "").ifBlank {
+                            "Movies/SVTV/"
+                        }
                         Text(
-                            text = "StreamVaultDownloads/${download.localFilePath.substringAfterLast('/', "archive.mp4")}",
+                            text = if (fileName.startsWith("Movies/")) fileName else "Movies/SVTV/$fileName",
                             style = MaterialTheme.typography.labelMedium,
                             color = AppleTextSecondary,
                             maxLines = 1,
@@ -459,9 +509,6 @@ private fun DetailTopBarOverlay(onBack: () -> Unit) {
 private fun DetailHeroHeader(
     detail: TmdbMediaDetail,
     mediaType: String,
-    isArchive: Boolean,
-    archiveMp4Url: String?,
-    archiveFileSizeBytes: Long,
     isInWatchlist: Boolean,
     onBack: () -> Unit,
     onWatchNow: () -> Unit,
@@ -512,17 +559,10 @@ private fun DetailHeroHeader(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (isArchive) {
-                    MetaBadge(text = "FREE · ARCHIVE.ORG")
-                    if (archiveFileSizeBytes > 0L) {
-                        MetaBadge(text = formatBytes(archiveFileSizeBytes))
-                    }
-                } else {
-                    RatingBadge(rating = detail.formattedRating)
-                }
+                RatingBadge(rating = detail.formattedRating)
                 MetaBadge(text = detail.releaseYear)
                 detail.durationLabel?.let { MetaBadge(text = it) }
-                if (!isArchive && mediaType == "tv" && detail.numberOfSeasons != null) {
+                if (mediaType == "tv" && detail.numberOfSeasons != null) {
                     MetaBadge(text = "${detail.numberOfSeasons} Seasons")
                 }
             }
@@ -548,80 +588,48 @@ private fun DetailHeroHeader(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (isArchive) {
-                    val hasPlayableMp4 = !archiveMp4Url.isNullOrBlank()
-                    if (hasPlayableMp4) {
-                        Button(
-                            onClick = onWatchNow,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = ApplePureWhite,
-                                contentColor = AppleObsidian
-                            ),
-                            shape = CircleShape,
-                            contentPadding = PaddingValues(horizontal = 22.dp, vertical = 12.dp),
-                            modifier = Modifier
-                                .height(48.dp)
-                                .testTag("detail_watch_button")
-                        ) {
-                            Icon(Icons.Filled.PlayArrow, contentDescription = null)
-                            Spacer(Modifier.width(6.dp))
-                            Text("Play", fontWeight = FontWeight.Bold)
-                        }
+                Button(
+                    onClick = onWatchNow,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ApplePureWhite,
+                        contentColor = AppleObsidian
+                    ),
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = 22.dp, vertical = 12.dp),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("detail_watch_button")
+                ) {
+                    Icon(Icons.Filled.PlayArrow, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Watch Now", fontWeight = FontWeight.Bold)
+                }
 
-                        Surface(
-                            onClick = onDownload,
-                            color = AppleFrostedPill,
-                            shape = CircleShape,
-                            border = BorderStroke(1.dp, AppleFrostedBorder),
-                            modifier = Modifier
-                                .height(48.dp)
-                                .testTag("detail_download_button")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 16.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Download,
-                                    contentDescription = "Download",
-                                    tint = ApplePureWhite,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = "Download",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = ApplePureWhite
-                                )
-                            }
-                        }
-                    }
-                } else {
-                    Surface(
-                        color = AppleFrostedPill,
-                        shape = CircleShape,
-                        border = BorderStroke(1.dp, AppleFrostedBorder),
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("not_available_free_notice")
+                Surface(
+                    onClick = onDownload,
+                    color = AppleFrostedPill,
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, AppleFrostedBorder),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("detail_download_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Info,
-                                contentDescription = null,
-                                tint = AppleTextSecondary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = stringResource(R.string.not_available_free),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = AppleTextPrimary
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Filled.Download,
+                            contentDescription = "Download",
+                            tint = ApplePureWhite,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Download",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = ApplePureWhite
+                        )
                     }
                 }
 
@@ -662,7 +670,12 @@ private fun SeasonAndEpisodesSection(
     detail: TmdbMediaDetail,
     selectedSeason: Int,
     episodesState: UiState<List<TmdbEpisode>>,
-    onSelectSeason: (Int) -> Unit
+    downloadsMap: Map<String, DownloadEntity>,
+    onSelectSeason: (Int) -> Unit,
+    onPlayEpisode: (TmdbEpisode) -> Unit,
+    onDownloadEpisode: (TmdbEpisode) -> Unit,
+    onRetryDownload: (String) -> Unit,
+    onPlayOffline: (DownloadEntity) -> Unit
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
 
@@ -755,7 +768,20 @@ private fun SeasonAndEpisodesSection(
             is UiState.Success -> {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     episodesState.data.forEach { ep ->
-                        EpisodeInfoCard(episode = ep)
+                        val dlId = DownloadEntity.buildId(
+                            mediaType = "tv",
+                            tmdbId = detail.id,
+                            season = ep.seasonNumber,
+                            episode = ep.episodeNumber
+                        )
+                        EpisodeCard(
+                            episode = ep,
+                            download = downloadsMap[dlId],
+                            onPlay = { onPlayEpisode(ep) },
+                            onDownload = { onDownloadEpisode(ep) },
+                            onRetry = { onRetryDownload(dlId) },
+                            onPlayOffline = { downloadsMap[dlId]?.let(onPlayOffline) }
+                        )
                     }
                 }
             }
@@ -764,7 +790,14 @@ private fun SeasonAndEpisodesSection(
 }
 
 @Composable
-private fun EpisodeInfoCard(episode: TmdbEpisode) {
+private fun EpisodeCard(
+    episode: TmdbEpisode,
+    download: DownloadEntity?,
+    onPlay: () -> Unit,
+    onDownload: () -> Unit,
+    onRetry: () -> Unit,
+    onPlayOffline: () -> Unit
+) {
     Surface(
         color = AppleCardSurface,
         shape = RoundedCornerShape(18.dp),
@@ -826,6 +859,77 @@ private fun EpisodeInfoCard(episode: TmdbEpisode) {
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Button(
+                    onClick = onPlay,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ApplePureWhite,
+                        contentColor = AppleObsidian
+                    ),
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .height(40.dp)
+                        .testTag("play_episode_${episode.seasonNumber}_${episode.episodeNumber}")
+                ) {
+                    Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Play", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
+                }
+
+                when (download?.downloadStatus) {
+                    DownloadStatus.COMPLETED -> {
+                        OutlinedButton(
+                            onClick = onPlayOffline,
+                            border = BorderStroke(1.dp, AppleMint.copy(alpha = 0.55f)),
+                            shape = CircleShape,
+                            modifier = Modifier.height(40.dp)
+                        ) {
+                            Icon(Icons.Filled.OfflinePin, contentDescription = null, tint = AppleMint, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Offline", color = AppleMint, style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                    DownloadStatus.DOWNLOADING, DownloadStatus.QUEUED -> {
+                        Text(
+                            text = if (download.downloadStatus == DownloadStatus.QUEUED) "Resolving…" else "${download.progressPercent}%",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = AppleBlue
+                        )
+                    }
+                    DownloadStatus.FAILED -> {
+                        OutlinedButton(
+                            onClick = onRetry,
+                            border = BorderStroke(1.dp, AppleRed.copy(alpha = 0.55f)),
+                            shape = CircleShape,
+                            modifier = Modifier.height(40.dp)
+                        ) {
+                            Icon(Icons.Filled.Refresh, contentDescription = null, tint = AppleRed, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Retry", color = AppleRed, style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                    else -> {
+                        OutlinedButton(
+                            onClick = onDownload,
+                            border = BorderStroke(1.dp, AppleFrostedBorder),
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .height(40.dp)
+                                .testTag("download_episode_${episode.seasonNumber}_${episode.episodeNumber}")
+                        ) {
+                            Icon(Icons.Filled.Download, contentDescription = null, tint = ApplePureWhite, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Download", color = ApplePureWhite, style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
             }
         }
     }

@@ -7,8 +7,8 @@
     <string name="api_key_label">Personal TMDB v3 API Key (Device-Only)</string>
     <string name="save_key">Save Key</string>
     <string name="clear_key">Clear Local Key</string>
-    <string name="not_available_free">Not available free</string>
-    <string name="download_modal_note">SVTV queues direct MP4 downloads to StreamVaultDownloads/ via Android\'s native DownloadManager.</string>
+    <string name="embed_disclaimer">Playback streams are loaded via vidlink.pro and compatible third-party embed sources using TMDB IDs. Availability and resolution depend on external media hosts.</string>
+    <string name="download_modal_note">SVTV automatically resolves direct media streams in the background and saves offline videos to Movies/SVTV/ via Android\'s native DownloadManager.</string>
     <string name="clear_all_downloads">Clear All</string>
     <string name="settings_title_main">Settings</string>
     <string name="settings_contact_us_title">Contact Us</string>
@@ -17,20 +17,18 @@
     <string name="settings_terms_subtitle">Read app terms, content disclaimer &amp; privacy policy</string>
     <string name="settings_updates_title">Check for Updates</string>
     <string name="settings_updates_subtitle">Installed version %1$s (Build %2$d)</string>
-    <string name="settings_archive_credit_title">Archive.org content</string>
-    <string name="settings_archive_credit_subtitle">Free public-domain &amp; open feature films provided by the Internet Archive (archive.org).</string>
     <string name="terms_doc_title">Terms of Use Policy</string>
     <string name="terms_doc_updated">Last Updated: December 2026</string>
     <string name="terms_section_acceptance_title">1. Acceptance of Terms</string>
     <string name="terms_section_acceptance_body">By accessing or using SVTV, you agree to be bound by these Terms of Use and all applicable laws. If you do not agree with any part of these terms, please discontinue using the application.</string>
-    <string name="terms_section_service_title">2. Free Public Media &amp; Content</string>
-    <string name="terms_section_service_body">SVTV streams and downloads free public-domain and open-license feature films hosted by the Internet Archive (archive.org). SVTV does not host movies on its own servers or scrape third-party embed sites.</string>
-    <string name="terms_section_tmdb_title">3. Catalog Metadata</string>
-    <string name="terms_section_tmdb_body">Movie and television titles, synopses, posters, and ratings are retrieved from catalog APIs including TMDB. SVTV is not affiliated with, endorsed, or certified by TMDB.</string>
+    <string name="terms_section_service_title">2. Third-Party Streaming &amp; Content</string>
+    <string name="terms_section_service_body">SVTV is a media discovery and playback client. Streams are loaded through external third-party embed providers (such as vidlink.pro and fallback hosts) that SVTV does not host, control, or operate. Users are solely responsible for ensuring they have the legal right to access any media in their jurisdiction.</string>
+    <string name="terms_section_tmdb_title">3. Catalog Metadata &amp; TMDB Notice</string>
+    <string name="terms_section_tmdb_body">Movie and television titles, synopses, posters, and ratings are retrieved from The Movie Database (TMDB) APIs. SVTV is not affiliated with, endorsed, or certified by TMDB.</string>
     <string name="terms_section_downloads_title">4. Offline Downloads &amp; Personal Use</string>
-    <string name="terms_section_downloads_body">Offline downloads saved to your device storage (StreamVaultDownloads/) are strictly for personal, non-commercial playback where permitted by applicable copyright laws and Archive.org item licenses.</string>
+    <string name="terms_section_downloads_body">Offline downloads saved to your device storage (Movies/SVTV/) are strictly for personal, non-commercial playback where permitted by applicable copyright laws and media hosts.</string>
     <string name="terms_section_privacy_title">5. Privacy &amp; Local Data</string>
-    <string name="terms_section_privacy_body">Your watchlist, download queue, and app preferences are stored locally on your device. Visiting external links such as our Telegram support channel (https://t.me/svtvmovies) is governed by the privacy policy and terms of those external services.</string>
+    <string name="terms_section_privacy_body">Your watchlist, download queue, and app preferences are stored locally on your device. Visiting external links such as third-party video embeds or our Telegram support channel (https://t.me/svtvmovies) is governed by the privacy policy and terms of those external services.</string>
     <string name="terms_section_contact_title">6. Updates &amp; Contact</string>
     <string name="terms_section_contact_body">We may update SVTV and these Terms of Use from time to time. For support, feedback, or inquiries, please contact us via our official Telegram channel at https://t.me/svtvmovies.</string>
 </resources>

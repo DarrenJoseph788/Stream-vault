@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.data.ads.AdMobController
 import com.example.data.local.SettingsDataStore
 import com.example.data.local.StreamVaultDatabase
+import com.example.data.remote.MediaStreamResolver
 import com.example.data.remote.TmdbClient
 import com.example.data.repository.DownloadRepository
 import com.example.data.repository.MediaRepository
@@ -13,6 +14,7 @@ class AppContainer(context: Context) {
     private val database = StreamVaultDatabase.getInstance(appContext)
 
     val settingsDataStore = SettingsDataStore(appContext)
+    val streamResolver = MediaStreamResolver(appContext)
     val mediaRepository = MediaRepository(
         api = TmdbClient.api,
         watchlistDao = database.watchlistDao()
@@ -20,7 +22,8 @@ class AppContainer(context: Context) {
     val downloadRepository = DownloadRepository(
         context = appContext,
         downloadDao = database.downloadDao(),
-        settingsDataStore = settingsDataStore
+        settingsDataStore = settingsDataStore,
+        streamResolver = streamResolver
     )
     val adMobController = AdMobController(appContext)
 }

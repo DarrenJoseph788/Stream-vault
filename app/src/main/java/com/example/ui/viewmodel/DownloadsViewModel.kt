@@ -55,8 +55,8 @@ class DownloadsViewModel(
 
     fun onLegacyStorageGranted(context: Context) {
         viewModelScope.launch {
-            settingsDataStore.saveStorageFolderUri(StorageAccessHelper.LEGACY_PUBLIC_DOWNLOADS)
-            refreshLocalFolderVideos(context, StorageAccessHelper.LEGACY_PUBLIC_DOWNLOADS)
+            settingsDataStore.saveStorageFolderUri(StorageAccessHelper.LEGACY_PUBLIC_MOVIES)
+            refreshLocalFolderVideos(context, StorageAccessHelper.LEGACY_PUBLIC_MOVIES)
         }
     }
 
@@ -92,9 +92,11 @@ class DownloadsViewModel(
         releaseYear: String = "",
         posterPath: String?,
         backdropPath: String?,
+        season: Int? = null,
+        episode: Int? = null,
+        episodeTitle: String? = null,
         quality: DownloadQuality = DownloadQuality.HD_720,
         directMp4Url: String = "",
-        archiveIdentifier: String? = null,
         onFeedback: (String) -> Unit
     ) {
         viewModelScope.launch {
@@ -106,9 +108,11 @@ class DownloadsViewModel(
                     releaseYear = releaseYear,
                     posterPath = posterPath,
                     backdropPath = backdropPath,
+                    season = season,
+                    episode = episode,
+                    episodeTitle = episodeTitle,
                     quality = quality,
-                    sourceUrl = directMp4Url,
-                    archiveIdentifier = archiveIdentifier
+                    sourceUrl = directMp4Url
                 )
             )
             onFeedback(msg)

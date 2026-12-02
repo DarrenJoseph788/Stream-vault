@@ -6,18 +6,12 @@ import com.example.data.local.WatchlistEntity
 import com.example.data.model.TmdbMediaDetail
 import com.example.data.model.TmdbMediaItem
 import com.example.data.model.TmdbSeasonDetail
-import com.example.data.remote.ArchiveApiException
-import com.example.data.remote.ArchiveClient
-import com.example.data.remote.ArchiveDoc
-import com.example.data.remote.ArchiveNoMp4Exception
-import com.example.data.remote.ArchiveResolvedMovie
 import com.example.data.remote.TmdbApiService
 import com.example.data.remote.TmdbClient
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import retrofit2.HttpException
-import kotlin.math.absoluteValue
 
 data class HomeFeedData(
     val heroItem: TmdbMediaItem?,
@@ -44,14 +38,6 @@ data class TvCatalogData(
     val sciFiFantasy: List<TmdbMediaItem>
 )
 
-data class ArchiveDetailResult(
-    val detail: TmdbMediaDetail,
-    val directMp4Url: String? = null,
-    val mp4FileName: String? = null,
-    val mp4FileSizeBytes: Long = 0L,
-    val streamError: String? = null
-)
-
 sealed interface UiState<out T> {
     data object Idle : UiState<Nothing>
     data object Loading : UiState<Nothing>
@@ -65,8 +51,8 @@ class MediaRepository(
 ) {
     val watchlist: Flow<List<WatchlistEntity>> = watchlistDao.getAllWatchlist()
 
-    fun isInWatchlist(mediaType: String, tmdbId: Int, archiveIdentifier: String? = null): Flow<Boolean> =
-        watchlistDao.isInWatchlist(WatchlistEntity.keyFor(mediaType, tmdbId, archiveIdentifier))
+    fun isInWatchlist(mediaType: String, tmdbId: Int): Flow<Boolean> =
+        watchlistDao.isInWatchlist(WatchlistEntity.keyFor(mediaType, tmdbId))
 
     suspend fun toggleWatchlist(
         tmdbId: Int,
@@ -77,10 +63,9 @@ class MediaRepository(
         overview: String,
         voteAverage: Double,
         releaseYear: String,
-        currentlySaved: Boolean,
-        archiveIdentifier: String? = null
+        currentlySaved: Boolean
     ) {
-        val key = WatchlistEntity.keyFor(mediaType, tmdbId, archiveIdentifier)
+        val key = WatchlistEntity.keyFor(mediaType, tmdbId)
         if (currentlySaved) {
             watchlistDao.deleteByKey(key)
         } else {
@@ -102,86 +87,6 @@ class MediaRepository(
 
     suspend fun removeFromWatchlist(uniqueKey: String) {
         watchlistDao.deleteByKey(uniqueKey)
-    }
-
-    suspend fun fetchFreeMovies(
-        query: String? = null,
-        page: Int = 1
-    ): Result<List<TmdbMediaItem>> {
-        return ArchiveClient.searchMovies(query = query, page = page).map { docs ->
-            docs.map { doc -> doc.toMediaItem() }
-        }
-    }
-
-    suspend fun fetchArchiveDetail(identifier: String): Result<ArchiveDetailResult> {
-        val trimmed = identifier.trim()
-        val posterUrl = ArchiveClient.buildPosterUrl(trimmed)
-        val stableId = (trimmed.hashCode().absoluteValue).coerceAtLeast(1)
-
-        val resolvedResult = ArchiveClient.fetchMovieWithMp4(trimmed)
-        resolvedResult.onSuccess { resolved ->
-            val detail = TmdbMediaDetail(
-                id = stableId,
-                title = resolved.title,
-                overview = resolved.description.ifBlank {
-                    "Free public-domain and open-license feature film hosted on the Internet Archive (archive.org)."
-                },
-                posterPath = resolved.posterUrl,
-                backdropPath = resolved.posterUrl,
-                releaseDate = resolved.year,
-                archiveIdentifier = resolved.identifier
-            )
-            return Result.success(
-                ArchiveDetailResult(
-                    detail = detail,
-                    directMp4Url = resolved.mp4Url,
-                    mp4FileName = resolved.fileName,
-                    mp4FileSizeBytes = resolved.fileSizeBytes,
-                    streamError = null
-                )
-            )
-        }
-
-        val err = resolvedResult.exceptionOrNull()
-        if (err is ArchiveNoMp4Exception) {
-            val meta = ArchiveClient.fetchMetadataOnly(trimmed).getOrNull()?.metadata
-            val detail = TmdbMediaDetail(
-                id = stableId,
-                title = meta?.displayTitle ?: trimmed,
-                overview = meta?.cleanDescription?.ifBlank { null }
-                    ?: "Hosted on the Internet Archive (archive.org), but no MPEG4 / h.264 .mp4 file is available for playback or download.",
-                posterPath = posterUrl,
-                backdropPath = posterUrl,
-                releaseDate = meta?.releaseYear ?: "—",
-                archiveIdentifier = trimmed
-            )
-            return Result.success(
-                ArchiveDetailResult(
-                    detail = detail,
-                    directMp4Url = null,
-                    streamError = err.message
-                )
-            )
-        }
-
-        return Result.failure(
-            err ?: ArchiveApiException("Unable to load movie details from Archive.org.")
-        )
-    }
-
-    private fun ArchiveDoc.toMediaItem(): TmdbMediaItem {
-        val posterUrl = ArchiveClient.buildPosterUrl(identifier)
-        return TmdbMediaItem(
-            id = (identifier.hashCode().absoluteValue).coerceAtLeast(1),
-            title = displayTitle,
-            overview = null,
-            posterPath = posterUrl,
-            backdropPath = posterUrl,
-            releaseDate = releaseYear,
-            voteAverage = 0.0,
-            mediaType = "archive",
-            archiveIdentifier = identifier
-        )
     }
 
     suspend fun fetchHomeFeed(connection: TmdbConnectionConfig): Result<HomeFeedData> =

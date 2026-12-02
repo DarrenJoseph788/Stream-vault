@@ -65,6 +65,7 @@ class SettingsDataStore(private val context: Context) {
         val ADMOB_BANNER_POSITION = stringPreferencesKey("admob_banner_position")
         val STORAGE_TREE_URI = stringPreferencesKey("storage_tree_uri")
         val STORAGE_PROMPT_DISMISSED = booleanPreferencesKey("storage_prompt_dismissed")
+        val PREFERRED_SERVER = stringPreferencesKey("preferred_stream_server")
     }
 
     val builtInProxyUrl: String
@@ -150,6 +151,16 @@ class SettingsDataStore(private val context: Context) {
 
     val storagePromptDismissedFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
         prefs[Keys.STORAGE_PROMPT_DISMISSED] ?: false
+    }
+
+    val preferredServerFlow: Flow<com.example.data.model.StreamServer> = context.dataStore.data.map { prefs ->
+        com.example.data.model.StreamServer.fromName(prefs[Keys.PREFERRED_SERVER])
+    }
+
+    suspend fun savePreferredServer(server: com.example.data.model.StreamServer) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.PREFERRED_SERVER] = server.name
+        }
     }
 
     suspend fun saveStorageFolderUri(uri: String) {

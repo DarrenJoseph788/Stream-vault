@@ -3,7 +3,6 @@ package com.example.data.local
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 import com.example.data.model.TmdbMediaItem
-import com.example.data.model.resolveTmdbOrFullImageUrl
 
 @Entity(tableName = "watchlist")
 data class WatchlistEntity(
@@ -18,9 +17,6 @@ data class WatchlistEntity(
     val releaseYear: String,
     val addedAt: Long = System.currentTimeMillis()
 ) {
-    val archiveIdentifier: String?
-        get() = if (mediaType == "archive") uniqueKey.removePrefix("archive_") else null
-
     fun toMediaItem(): TmdbMediaItem = TmdbMediaItem(
         id = tmdbId,
         title = if (mediaType != "tv") title else null,
@@ -31,18 +27,11 @@ data class WatchlistEntity(
         releaseDate = if (mediaType != "tv") releaseYear else null,
         firstAirDate = if (mediaType == "tv") releaseYear else null,
         voteAverage = voteAverage,
-        mediaType = mediaType,
-        archiveIdentifier = archiveIdentifier
+        mediaType = mediaType
     )
 
     companion object {
-        fun keyFor(mediaType: String, tmdbId: Int, archiveIdentifier: String? = null): String {
-            return if (mediaType == "archive" && !archiveIdentifier.isNullOrBlank()) {
-                "archive_$archiveIdentifier"
-            } else {
-                "${mediaType}_$tmdbId"
-            }
-        }
+        fun keyFor(mediaType: String, tmdbId: Int): String = "${mediaType}_$tmdbId"
     }
 }
 
@@ -92,16 +81,20 @@ data class DownloadEntity(
         get() = (progressFraction * 100).toInt()
 
     val posterUrl: String?
-        get() = resolveTmdbOrFullImageUrl(posterPath, size = "w500")
+        get() = posterPath?.takeIf { it.isNotBlank() }?.let { path ->
+            if (path.startsWith("http://", ignoreCase = true) || path.startsWith("https://", ignoreCase = true)) {
+                path
+            } else {
+                "https://image.tmdb.org/t/p/w500$path"
+            }
+        }
 
     val displaySubtitle: String
-        get() = when {
-            mediaType == "archive" -> "Archive.org · Free Movie"
-            mediaType == "tv" && season != null && episode != null -> {
-                val epPart = episodeTitle?.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
-                "S${season.toString().padStart(2, '0')}E${episode.toString().padStart(2, '0')}$epPart"
-            }
-            else -> "Movie · $quality"
+        get() = if (mediaType == "tv" && season != null && episode != null) {
+            val epPart = episodeTitle?.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
+            "S${season.toString().padStart(2, '0')}E${episode.toString().padStart(2, '0')}$epPart · $quality"
+        } else {
+            "Movie · $quality"
         }
 
     companion object {
@@ -109,13 +102,12 @@ data class DownloadEntity(
             mediaType: String,
             tmdbId: Int,
             season: Int? = null,
-            episode: Int? = null,
-            archiveIdentifier: String? = null
+            episode: Int? = null
         ): String {
-            return when {
-                mediaType == "archive" && !archiveIdentifier.isNullOrBlank() -> "archive_$archiveIdentifier"
-                mediaType == "tv" && season != null && episode != null -> "tv_${tmdbId}_s${season}_e${episode}"
-                else -> "${mediaType}_${tmdbId}"
+            return if (mediaType == "tv" && season != null && episode != null) {
+                "tv_${tmdbId}_s${season}_e${episode}"
+            } else {
+                "${mediaType}_${tmdbId}"
             }
         }
     }

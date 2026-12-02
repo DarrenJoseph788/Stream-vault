@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.DownloadEntity
 import com.example.data.local.SettingsDataStore
+import com.example.data.model.StreamServer
 import com.example.data.model.TmdbEpisode
 import com.example.data.model.TmdbMediaDetail
 import com.example.data.repository.DownloadRepository
@@ -22,26 +23,13 @@ import kotlinx.coroutines.launch
 class DetailViewModel(
     private val tmdbId: Int,
     private val mediaType: String,
-    private val archiveIdentifier: String?,
     private val mediaRepository: MediaRepository,
     private val downloadRepository: DownloadRepository,
     private val settingsDataStore: SettingsDataStore
 ) : ViewModel() {
 
-    private val isArchiveTitle: Boolean
-        get() = mediaType == "archive" || !archiveIdentifier.isNullOrBlank()
-
     private val _detailState = MutableStateFlow<UiState<TmdbMediaDetail>>(UiState.Loading)
     val detailState: StateFlow<UiState<TmdbMediaDetail>> = _detailState.asStateFlow()
-
-    private val _archiveMp4Url = MutableStateFlow<String?>(null)
-    val archiveMp4Url: StateFlow<String?> = _archiveMp4Url.asStateFlow()
-
-    private val _archiveStreamError = MutableStateFlow<String?>(null)
-    val archiveStreamError: StateFlow<String?> = _archiveStreamError.asStateFlow()
-
-    private val _archiveFileSizeBytes = MutableStateFlow(0L)
-    val archiveFileSizeBytes: StateFlow<Long> = _archiveFileSizeBytes.asStateFlow()
 
     private val _episodesState = MutableStateFlow<UiState<List<TmdbEpisode>>>(UiState.Idle)
     val episodesState: StateFlow<UiState<List<TmdbEpisode>>> = _episodesState.asStateFlow()
@@ -52,8 +40,11 @@ class DetailViewModel(
     private val _selectedEpisode = MutableStateFlow(1)
     val selectedEpisode: StateFlow<Int> = _selectedEpisode.asStateFlow()
 
+    val preferredServer: StateFlow<StreamServer> = settingsDataStore.preferredServerFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, StreamServer.VIDLINK)
+
     val isInWatchlist: StateFlow<Boolean> =
-        mediaRepository.isInWatchlist(mediaType, tmdbId, archiveIdentifier)
+        mediaRepository.isInWatchlist(mediaType, tmdbId)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
     val allDownloads: StateFlow<List<DownloadEntity>> = downloadRepository.allDownloads
@@ -65,33 +56,6 @@ class DetailViewModel(
 
     fun loadDetail() {
         viewModelScope.launch {
-            if (isArchiveTitle) {
-                val safeIdentifier = archiveIdentifier?.trim().orEmpty()
-                if (safeIdentifier.isEmpty()) {
-                    _detailState.value = UiState.Error("Missing Archive.org movie identifier.")
-                    return@launch
-                }
-                _detailState.value = UiState.Loading
-                _archiveMp4Url.value = null
-                _archiveStreamError.value = null
-                _archiveFileSizeBytes.value = 0L
-
-                mediaRepository.fetchArchiveDetail(safeIdentifier).fold(
-                    onSuccess = { bundle ->
-                        _detailState.value = UiState.Success(bundle.detail)
-                        _archiveMp4Url.value = bundle.directMp4Url
-                        _archiveStreamError.value = bundle.streamError
-                        _archiveFileSizeBytes.value = bundle.mp4FileSizeBytes
-                    },
-                    onFailure = { err ->
-                        _detailState.value = UiState.Error(
-                            message = err.message ?: "Unable to load movie from Archive.org."
-                        )
-                    }
-                )
-                return@launch
-            }
-
             val connection = settingsDataStore.tmdbConnectionFlow.first()
             if (!connection.isConfigured) {
                 _detailState.value = UiState.Error(
@@ -142,6 +106,12 @@ class DetailViewModel(
         }
     }
 
+    fun selectServer(server: StreamServer) {
+        viewModelScope.launch {
+            settingsDataStore.savePreferredServer(server)
+        }
+    }
+
     fun toggleWatchlist(detail: TmdbMediaDetail) {
         viewModelScope.launch {
             mediaRepository.toggleWatchlist(
@@ -153,8 +123,7 @@ class DetailViewModel(
                 overview = detail.overview.orEmpty(),
                 voteAverage = detail.voteAverage,
                 releaseYear = detail.releaseYear,
-                currentlySaved = isInWatchlist.value,
-                archiveIdentifier = detail.archiveIdentifier ?: archiveIdentifier
+                currentlySaved = isInWatchlist.value
             )
         }
     }
@@ -162,7 +131,6 @@ class DetailViewModel(
     class Factory(
         private val tmdbId: Int,
         private val mediaType: String,
-        private val archiveIdentifier: String?,
         private val mediaRepository: MediaRepository,
         private val downloadRepository: DownloadRepository,
         private val settingsDataStore: SettingsDataStore
@@ -172,7 +140,6 @@ class DetailViewModel(
             return DetailViewModel(
                 tmdbId = tmdbId,
                 mediaType = mediaType,
-                archiveIdentifier = archiveIdentifier,
                 mediaRepository = mediaRepository,
                 downloadRepository = downloadRepository,
                 settingsDataStore = settingsDataStore

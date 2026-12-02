@@ -1,11 +1,13 @@
 package com.example
 
 import android.app.DownloadManager
+import com.example.data.model.CustomHeaderConfig
 import com.example.data.model.DownloadQuality
-import com.example.data.model.SampleStreamCatalog
-import com.example.data.remote.ArchiveClient
-import com.example.data.remote.ArchiveFile
-import com.example.data.remote.ArchiveStringValue
+import com.example.data.model.StreamServer
+import com.example.data.remote.MediaStreamResolver
+import com.example.data.remote.StreamKind
+import com.example.data.remote.StreamResolutionResult
+import com.example.data.remote.StreamUrlClassifier
 import com.example.data.repository.DownloadRepository
 import com.example.ui.util.AppUpdateChecker
 import com.example.ui.util.DownloadFilenameFormatter
@@ -18,113 +20,110 @@ import org.junit.Test
 class ExampleUnitTest {
 
     @Test
-    fun archiveClient_buildSearchQuery_handlesBlankAndSearchTerms() {
+    fun streamServer_buildsValidVidlinkAndFallbackUrls() {
+        val movieUrl = StreamServer.VIDLINK.buildEmbedUrl("movie", 550)
+        assertTrue(movieUrl.startsWith("https://vidlink.pro/movie/550"))
+
+        val tvUrl = StreamServer.VIDLINK.buildEmbedUrl("tv", 1396, season = 2, episode = 5)
+        assertTrue(tvUrl.startsWith("https://vidlink.pro/tv/1396/2/5"))
+
         assertEquals(
-            "collection:feature_films AND mediatype:movies",
-            ArchiveClient.buildSearchQuery(null)
+            "https://vidsrc.xyz/embed/tv/1396/2-5",
+            StreamServer.VIDSRC_XYZ.buildEmbedUrl("tv", 1396, 2, 5)
         )
         assertEquals(
-            "collection:feature_films AND mediatype:movies",
-            ArchiveClient.buildSearchQuery("   ")
+            "https://vidsrc.to/embed/movie/550",
+            StreamServer.VIDSRC_TO.buildEmbedUrl("movie", 550)
         )
         assertEquals(
-            "collection:feature_films AND mediatype:movies AND title:(Night of the Living Dead)",
-            ArchiveClient.buildSearchQuery("Night (of) the Living Dead")
+            "https://embed.su/embed/tv/1396/2/5",
+            StreamServer.EMBED_SU.buildEmbedUrl("tv", 1396, 2, 5)
         )
     }
 
     @Test
-    fun archiveClient_buildUrls_formatsPosterAndDirectDownload() {
-        assertEquals(
-            "https://archive.org/services/img/night_of_the_living_dead",
-            ArchiveClient.buildPosterUrl("night_of_the_living_dead")
+    fun formatTvEpisodeFilename_matchesExpectedUnderscoreConvention() {
+        val result = DownloadFilenameFormatter.format(
+            mediaType = "tv",
+            title = "The Agency",
+            releaseYear = "2024",
+            season = 1,
+            episode = 5,
+            quality = DownloadQuality.HD_720
         )
-        assertEquals(
-            "https://archive.org/download/night_of_the_living_dead/Night%20of%20the%20Living%20Dead.mp4",
-            ArchiveClient.buildDirectDownloadUrl(
-                "night_of_the_living_dead",
-                "Night of the Living Dead.mp4"
+        assertEquals("The_Agency_2024_S01E05_SVTV.mp4", result)
+    }
+
+    @Test
+    fun formatMovieFilename_matchesExpectedUnderscoreConvention() {
+        val result = DownloadFilenameFormatter.format(
+            mediaType = "movie",
+            title = "The Hunger Games: Sunrise on the Reaping",
+            releaseYear = "2026-11-20",
+            quality = DownloadQuality.HD_720
+        )
+        assertEquals("The_Hunger_Games_Sunrise_on_the_Reaping_2026_720p_SVTV.mp4", result)
+    }
+
+    @Test
+    fun formatFilename_stripsSpecialCharsAndCollapsesUnderscores() {
+        val result = DownloadFilenameFormatter.format(
+            mediaType = "movie",
+            title = "Café & Don't Look — Up!!!",
+            releaseYear = "—",
+            quality = DownloadQuality.FHD_1080
+        )
+        assertEquals("Cafe_Dont_Look_Up_1080p_SVTV.mp4", result)
+    }
+
+    @Test
+    fun isValidDirectMediaUrl_rejectsEmbedPagesAndNonHttps() {
+        assertTrue(
+            MediaStreamResolver.isValidDirectMediaUrl(
+                "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4"
             )
         )
+        assertFalse(MediaStreamResolver.isValidDirectMediaUrl("http://example.com/video.mp4"))
+        assertFalse(MediaStreamResolver.isValidDirectMediaUrl("https://vidlink.pro/movie/12345"))
+        assertFalse(MediaStreamResolver.isValidDirectMediaUrl("https://vidsrc.xyz/embed/tv/123/1-1"))
+        assertFalse(MediaStreamResolver.isValidDirectMediaUrl("https://www.youtube.com/watch?v=abc"))
     }
 
     @Test
-    fun archiveClient_selectBestMp4File_prefersSmallestAbove100MbThenFirstMatch() {
-        val largeFiles = listOf(
-            ArchiveFile(name = "movie.ogv", format = "Ogg Video", size = ArchiveStringValue("200000000")),
-            ArchiveFile(name = "preview.mp4", format = "MPEG4", size = ArchiveStringValue("25000000")),
-            ArchiveFile(name = "movie_hd.mp4", format = "h.264", size = ArchiveStringValue("950000000")),
-            ArchiveFile(name = "movie_sd.mp4", format = "MPEG4", size = ArchiveStringValue("220000000"))
-        )
-        assertEquals("movie_sd.mp4", ArchiveClient.selectBestMp4File(largeFiles)?.name)
-
-        val smallOnly = listOf(
-            ArchiveFile(name = "meta.xml", format = "Metadata", size = ArchiveStringValue("1024")),
-            ArchiveFile(name = "short_a.mp4", format = "h.264", size = ArchiveStringValue("40000000")),
-            ArchiveFile(name = "short_b.mp4", format = "MPEG4", size = ArchiveStringValue("30000000"))
-        )
-        assertEquals("short_a.mp4", ArchiveClient.selectBestMp4File(smallOnly)?.name)
-
-        val noMp4 = listOf(
-            ArchiveFile(name = "movie.mkv", format = "Matroska", size = ArchiveStringValue("500000000")),
-            ArchiveFile(name = "movie.avi", format = "MPEG4", size = ArchiveStringValue("300000000"))
-        )
-        assertNull(ArchiveClient.selectBestMp4File(noMp4))
+    fun isMediaContentType_rejectsHtmlAndAcceptsVideo() {
+        assertTrue(MediaStreamResolver.isMediaContentType("video/mp4", "https://cdn.example.com/a.mp4"))
+        assertTrue(MediaStreamResolver.isMediaContentType("application/vnd.apple.mpegurl", "https://cdn.example.com/master.m3u8"))
+        assertTrue(MediaStreamResolver.isMediaContentType("application/x-mpegurl", "https://cdn.example.com/playlist"))
+        assertTrue(MediaStreamResolver.isMediaContentType("application/octet-stream", "https://cdn.example.com/stream"))
+        assertTrue(MediaStreamResolver.isMediaContentType(null, "https://cdn.example.com/video.mp4"))
+        assertFalse(MediaStreamResolver.isMediaContentType("text/html; charset=utf-8", "https://cdn.example.com/video.mp4"))
+        assertFalse(MediaStreamResolver.isMediaContentType("application/json", "https://cdn.example.com/api"))
     }
 
     @Test
-    fun formatArchiveFilename_savesUnderArchivePrefix() {
+    fun streamUrlClassifier_distinguishesMp4HlsAndAds() {
         assertEquals(
-            "archive_night_of_the_living_dead.mp4",
-            DownloadFilenameFormatter.formatArchiveFilename("night_of_the_living_dead")
-        )
-    }
-
-    @Test
-    fun formatTvEpisodeAndMovieFilename_matchesExpectedUnderscoreConvention() {
-        assertEquals(
-            "The_Agency_2024_S01E05_SVTV.mp4",
-            DownloadFilenameFormatter.format(
-                mediaType = "tv",
-                title = "The Agency",
-                releaseYear = "2024",
-                season = 1,
-                episode = 5,
-                quality = DownloadQuality.HD_720
-            )
+            StreamKind.DIRECT_VIDEO,
+            StreamUrlClassifier.classifyStreamUrl("https://cdn.example.com/movies/file.mp4?token=abc")
         )
         assertEquals(
-            "The_Hunger_Games_Sunrise_on_the_Reaping_2026_720p_SVTV.mp4",
-            DownloadFilenameFormatter.format(
-                mediaType = "movie",
-                title = "The Hunger Games: Sunrise on the Reaping",
-                releaseYear = "2026-11-20",
-                quality = DownloadQuality.HD_720
-            )
+            StreamKind.HLS_MANIFEST,
+            StreamUrlClassifier.classifyStreamUrl("https://edge.cdn.net/hls/master.m3u8?sig=xyz")
         )
-    }
-
-    @Test
-    fun sampleStreamUrl_usesBigBuckBunny320x180WithAsciiX() {
         assertEquals(
-            "https://download.blender.org/peach/bigbuckbunny_movies/BigBuckBunny_320x180.mp4",
-            SampleStreamCatalog.DEFAULT_SAMPLE_MP4
+            StreamKind.NONE,
+            StreamUrlClassifier.classifyStreamUrl("https://doubleclick.net/pixel.mp4")
         )
-        assertFalse(SampleStreamCatalog.DEFAULT_SAMPLE_MP4.contains("×"))
-    }
-
-    @Test
-    fun isDirectMp4Url_acceptsMp4AndRejectsEmbedPages() {
-        assertTrue(DownloadRepository.isDirectMp4Url(SampleStreamCatalog.DEFAULT_SAMPLE_MP4))
-        assertTrue(DownloadRepository.isDirectMp4Url("https://archive.org/download/test/film.mp4?dl=1"))
-        assertFalse(DownloadRepository.isDirectMp4Url("https://archive.org/details/night_of_the_living_dead"))
-        assertFalse(DownloadRepository.isDirectMp4Url("https://www.youtube.com/watch?v=abc"))
-        assertFalse(DownloadRepository.isDirectMp4Url("ftp://example.com/film.mp4"))
+        assertEquals(
+            StreamKind.NONE,
+            StreamUrlClassifier.classifyStreamUrl("https://cdn.example.com/seg-001.ts")
+        )
     }
 
     @Test
     fun formatDownloadManagerReason_surfacesSpecificColumnReason() {
         val msg403 = DownloadRepository.formatDownloadManagerReason(403)
+        assertFalse(msg403.contains("check URL"))
         assertTrue(msg403.contains("403"))
 
         val msg404 = DownloadRepository.formatDownloadManagerReason(404)
@@ -133,9 +132,23 @@ class ExampleUnitTest {
 
         val msgSpace = DownloadRepository.formatDownloadManagerReason(DownloadManager.ERROR_INSUFFICIENT_SPACE)
         assertTrue(msgSpace.contains(DownloadManager.ERROR_INSUFFICIENT_SPACE.toString()))
+    }
 
-        val msgFileError = DownloadRepository.formatDownloadManagerReason(DownloadManager.ERROR_FILE_ERROR)
-        assertTrue(msgFileError.contains(DownloadRepository.DOWNLOAD_SUBFOLDER))
+    @Test
+    fun streamResolutionMessageAndHeaders_matchArchitectureRequirements() {
+        assertEquals(
+            "Offline download unavailable for this title",
+            StreamResolutionResult.DEFAULT_UNAVAILABLE_MESSAGE
+        )
+        val headers = CustomHeaderConfig(
+            referer = "https://vidlink.pro/",
+            userAgent = CustomHeaderConfig.MOBILE_CHROME_UA,
+            extraHeadersRaw = "Origin: https://vidlink.pro\nCookie: session=abc"
+        ).toHeaderMap()
+        assertEquals("https://vidlink.pro/", headers["Referer"])
+        assertEquals(CustomHeaderConfig.MOBILE_CHROME_UA, headers["User-Agent"])
+        assertEquals("https://vidlink.pro", headers["Origin"])
+        assertEquals("session=abc", headers["Cookie"])
     }
 
     @Test
@@ -148,7 +161,7 @@ class ExampleUnitTest {
 
         val sampleHtml = """
             <div class="tgme_widget_message_text js-message_text" dir="auto">
-                SVTV v1.2 is out now!
+                SVTV v1.2 is out now with faster stream extraction!
             </div>
             <div class="tgme_widget_message_text js-message_text" dir="auto">
                 Update v1.3.1 available for download.

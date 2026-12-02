@@ -41,14 +41,6 @@ object DownloadFilenameFormatter {
         return "$base.mp4"
     }
 
-    fun formatArchiveFilename(identifier: String): String {
-        val safeId = identifier.trim()
-            .replace(Regex("[^A-Za-z0-9._-]+"), "_")
-            .trim('_')
-            .ifBlank { "movie" }
-        return "archive_${safeId}.mp4"
-    }
-
     fun sanitizeToken(raw: String): String {
         if (raw.isBlank()) return ""
         val normalized = Normalizer.normalize(raw, Normalizer.Form.NFD)

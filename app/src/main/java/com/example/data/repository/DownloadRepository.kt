@@ -3,6 +3,7 @@ package com.example.data.repository
 import android.app.DownloadManager
 import android.content.Context
 import android.database.Cursor
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -180,7 +181,7 @@ class DownloadRepository(
                 downloadedBytes = 0L,
                 totalBytes = 0L,
                 status = DownloadStatus.QUEUED.name,
-                errorMessage = "Finding direct video stream…",
+                errorMessage = null,
                 systemDownloadId = -2L
             )
         )
@@ -631,7 +632,7 @@ class DownloadRepository(
         val mergedUa = primary.userAgent.ifBlank { secondary.userAgent }
             .ifBlank { CustomHeaderConfig.MOBILE_CHROME_UA }
         val mergedReferer = primary.referer.ifBlank { secondary.referer }
-        val mergedExtra = listOf(primary.extraHeadersRaw, secondary.extraHeadersRaw)
+        val mergedExtra = listOf(secondary.extraHeadersRaw, primary.extraHeadersRaw)
             .filter { it.isNotBlank() }
             .joinToString("\n")
         return CustomHeaderConfig(
@@ -755,6 +756,17 @@ class DownloadRepository(
                             sourceFilePath = resolvedPath,
                             fileName = exportName
                         )
+
+                        if (resolvedPath.isNotBlank() && File(resolvedPath).exists()) {
+                            runCatching {
+                                MediaScannerConnection.scanFile(
+                                    context,
+                                    arrayOf(resolvedPath),
+                                    arrayOf("video/mp4"),
+                                    null
+                                )
+                            }
+                        }
 
                         downloadDao.updateSystemDownloadState(
                             id = entity.id,

@@ -79,7 +79,7 @@ class HomeViewModel(
                         val config = settingsDataStore.tmdbConnectionFlow.first()
                         if (!config.isConfigured) {
                             _searchState.value = UiState.Error(
-                                "Connect a TMDB proxy URL or enter a personal API key in Settings to search.",
+                                "Catalog service is not configured for this build.",
                                 isAuthError = true
                             )
                         } else {

@@ -76,6 +76,7 @@ jobs:
       - name: Prepare .env from GitHub Secrets
         env:
           TMDB_PROXY_URL: ${{ secrets.TMDB_PROXY_URL }}
+          TMDB_URL_KEY: ${{ secrets.TMDB_URL_KEY }}
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
           ADMOB_APP_ID: ${{ secrets.ADMOB_APP_ID }}
           ADMOB_BANNER_UNIT_ID: ${{ secrets.ADMOB_BANNER_UNIT_ID }}
@@ -85,20 +86,34 @@ jobs:
           python3 - <<'EOF'
           import os
 
-          keys = [
-              "TMDB_PROXY_URL",
-              "TMDB_API_KEY",
-              "ADMOB_APP_ID",
-              "ADMOB_BANNER_UNIT_ID",
-              "ADMOB_INTERSTITIAL_UNIT_ID",
-          ]
+          proxy_url = os.environ.get("TMDB_PROXY_URL", "").strip()
+          api_key = os.environ.get("TMDB_API_KEY", "").strip()
+          url_key_alias = os.environ.get("TMDB_URL_KEY", "").strip()
+
+          if url_key_alias:
+              if url_key_alias.startswith(("http://", "https://")) or "." in url_key_alias:
+                  if not proxy_url:
+                      proxy_url = url_key_alias
+              elif not api_key:
+                  api_key = url_key_alias
+
+          resolved = {
+              "TMDB_PROXY_URL": proxy_url,
+              "TMDB_API_KEY": api_key,
+              "ADMOB_APP_ID": os.environ.get("ADMOB_APP_ID", "").strip(),
+              "ADMOB_BANNER_UNIT_ID": os.environ.get("ADMOB_BANNER_UNIT_ID", "").strip(),
+              "ADMOB_INTERSTITIAL_UNIT_ID": os.environ.get("ADMOB_INTERSTITIAL_UNIT_ID", "").strip(),
+          }
+
+          if not proxy_url and not api_key:
+              print("::warning::Neither TMDB_PROXY_URL/TMDB_URL_KEY nor TMDB_API_KEY GitHub Secret is set; catalog requests will require a secret before building.")
+
           lines = []
           with open(".env", "r", encoding="utf-8") as f:
               for raw in f:
                   line = raw.rstrip("\n")
                   replaced = False
-                  for k in keys:
-                      val = os.environ.get(k, "").strip()
+                  for k, val in resolved.items():
                       if val and line.startswith(f"{k}="):
                           lines.append(f"{k}={val}")
                           replaced = True

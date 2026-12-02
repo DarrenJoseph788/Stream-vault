@@ -32,7 +32,7 @@ sealed class StreamResolutionResult {
     ) : StreamResolutionResult()
 
     companion object {
-        const val DEFAULT_UNAVAILABLE_MESSAGE = "Download not available for this title yet"
+        const val DEFAULT_UNAVAILABLE_MESSAGE = "Offline download unavailable for this title"
     }
 }
 

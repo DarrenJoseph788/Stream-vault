@@ -191,12 +191,7 @@ fun StreamVaultApp(appContainer: AppContainer) {
     }
 
     val adMobSettings by adMobViewModel.settings.collectAsStateWithLifecycle()
-    val isAdMobInitialized by adMobViewModel.isSdkInitialized.collectAsStateWithLifecycle()
     val bannerState by adMobViewModel.bannerState.collectAsStateWithLifecycle()
-    val bannerStatusMessage by adMobViewModel.bannerStatusMessage.collectAsStateWithLifecycle()
-    val interstitialState by adMobViewModel.interstitialState.collectAsStateWithLifecycle()
-    val interstitialStatusMessage by adMobViewModel.interstitialStatusMessage.collectAsStateWithLifecycle()
-    val adMobLogs by adMobViewModel.statusLogs.collectAsStateWithLifecycle()
 
     val watchlistKeys = remember(watchlist) { watchlist.map { it.uniqueKey }.toSet() }
     val activeDownloadCount = remember(downloads) {
@@ -356,7 +351,6 @@ fun StreamVaultApp(appContainer: AppContainer) {
                                 }
                             },
                             onClearSearch = homeViewModel::clearSearch,
-                            hasApiKey = tmdbConnection.isConfigured,
                             onOpenSettings = { showSettingsDialog = true },
                             showInlineTabs = useWideInlineTabs,
                             tabs = navTabSpecs,
@@ -642,51 +636,11 @@ fun StreamVaultApp(appContainer: AppContainer) {
 
     if (showSettingsDialog) {
         StreamVaultSettingsDialog(
-            connection = tmdbConnection,
-            onSaveProxyUrl = { url ->
-                homeViewModel.saveProxyUrl(url) { saved ->
-                    coroutineScope.launch {
-                        snackbarHostState.showSnackbar(
-                            if (saved) "TMDB keyless proxy URL saved"
-                            else "Invalid proxy URL — enter a valid https:// address"
-                        )
-                    }
-                }
-            },
-            onClearProxyUrl = {
-                homeViewModel.clearProxyUrl()
+            onShowFeedback = { message ->
                 coroutineScope.launch {
-                    snackbarHostState.showSnackbar("Cleared local proxy URL override")
+                    snackbarHostState.showSnackbar(message)
                 }
             },
-            onSaveApiKey = { key ->
-                homeViewModel.saveApiKey(key)
-                coroutineScope.launch {
-                    snackbarHostState.showSnackbar("Personal TMDB API key saved locally on device")
-                }
-            },
-            onClearApiKey = {
-                homeViewModel.clearSavedApiKey()
-                coroutineScope.launch {
-                    snackbarHostState.showSnackbar("Cleared local TMDB API key")
-                }
-            },
-            adMobSettings = adMobSettings,
-            isAdMobInitialized = isAdMobInitialized,
-            bannerState = bannerState,
-            bannerStatusMessage = bannerStatusMessage,
-            interstitialState = interstitialState,
-            interstitialStatusMessage = interstitialStatusMessage,
-            adMobLogs = adMobLogs,
-            onUpdateAdMobSettings = adMobViewModel::updateSettings,
-            onResetAdMobTestIds = adMobViewModel::resetToGoogleTestIds,
-            onShowBanner = adMobViewModel::showBanner,
-            onHideBanner = adMobViewModel::hideBanner,
-            onRemoveBanner = adMobViewModel::removeBanner,
-            onLoadInterstitial = adMobViewModel::loadInterstitial,
-            onShowInterstitial = adMobViewModel::showInterstitial,
-            onLoadAndShowInterstitial = adMobViewModel::loadAndShowInterstitial,
-            onClearAdMobLogs = adMobViewModel::clearLogs,
             onDismiss = { showSettingsDialog = false }
         )
     }

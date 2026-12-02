@@ -575,7 +575,16 @@ private fun DownloadItemCard(
                 }
             }
 
-            if (item.downloadStatus == DownloadStatus.DOWNLOADING || item.downloadStatus == DownloadStatus.PAUSED) {
+            if (item.downloadStatus == DownloadStatus.QUEUED) {
+                LinearProgressIndicator(
+                    color = AppleBlue,
+                    trackColor = AppleElevated,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(CircleShape)
+                )
+            } else if (item.downloadStatus == DownloadStatus.DOWNLOADING || item.downloadStatus == DownloadStatus.PAUSED) {
                 LinearProgressIndicator(
                     progress = { item.progressFraction },
                     color = ApplePureWhite,
@@ -588,16 +597,20 @@ private fun DownloadItemCard(
             }
 
             if (!item.errorMessage.isNullOrBlank()) {
+                val isError = item.downloadStatus == DownloadStatus.FAILED
                 Surface(
-                    color = AppleRed.copy(alpha = 0.14f),
+                    color = if (isError) AppleRed.copy(alpha = 0.14f) else AppleCardSurface,
                     shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, AppleRed.copy(alpha = 0.4f)),
+                    border = BorderStroke(
+                        1.dp,
+                        if (isError) AppleRed.copy(alpha = 0.4f) else AppleHairline
+                    ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
                         text = item.errorMessage,
                         style = MaterialTheme.typography.labelMedium,
-                        color = AppleRed,
+                        color = if (isError) AppleRed else AppleTextSecondary,
                         modifier = Modifier.padding(10.dp)
                     )
                 }

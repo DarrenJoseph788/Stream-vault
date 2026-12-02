@@ -37,6 +37,7 @@ data class TmdbConnectionConfig(
     companion object {
         const val DEFAULT_TMDB_BASE_URL = "https://api.themoviedb.org/3/"
         const val PROXY_PLACEHOLDER = "MY_TMDB_PROXY_URL"
+        const val API_KEY_PLACEHOLDER = "MY_TMDB_API_KEY"
 
         fun normalizeTmdbProxyBaseUrl(raw: String?): String? {
             val trimmed = raw.orEmpty().trim()
@@ -75,6 +76,11 @@ class SettingsDataStore(private val context: Context) {
     val builtInProxyUrl: String
         get() = TmdbConnectionConfig.normalizeTmdbProxyBaseUrl(BuildConfig.TMDB_PROXY_URL).orEmpty()
 
+    val builtInApiKey: String
+        get() = BuildConfig.TMDB_API_KEY.trim()
+            .takeIf { it.isNotBlank() && it != TmdbConnectionConfig.API_KEY_PLACEHOLDER }
+            .orEmpty()
+
     val hasBuiltInProxy: Boolean
         get() = builtInProxyUrl.isNotBlank()
 
@@ -82,6 +88,7 @@ class SettingsDataStore(private val context: Context) {
         val localProxy = TmdbConnectionConfig.normalizeTmdbProxyBaseUrl(prefs[Keys.TMDB_PROXY_URL]).orEmpty()
         val localKey = prefs[Keys.TMDB_API_KEY].orEmpty().trim()
         val bundledProxy = builtInProxyUrl
+        val bundledKey = builtInApiKey
 
         when {
             localProxy.isNotBlank() -> TmdbConnectionConfig(
@@ -102,6 +109,13 @@ class SettingsDataStore(private val context: Context) {
                 proxyUrl = bundledProxy,
                 apiKey = "",
                 builtInProxyUrl = bundledProxy,
+                isUsingLocalProxyOverride = false,
+                isUsingLocalKey = false
+            )
+            bundledKey.isNotBlank() -> TmdbConnectionConfig(
+                proxyUrl = "",
+                apiKey = bundledKey,
+                builtInProxyUrl = "",
                 isUsingLocalProxyOverride = false,
                 isUsingLocalKey = false
             )

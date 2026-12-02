@@ -77,6 +77,17 @@ object StreamUrlClassifier {
         return AD_HOST_KEYWORDS.any { marker -> host.contains(marker) }
     }
 
+    fun isHeavySegmentOrAsset(rawUrl: String): Boolean {
+        val path = rawUrl.toHttpUrlOrNull()?.encodedPath?.lowercase().orEmpty()
+        return path.endsWith(".ts") ||
+            path.endsWith(".m4s") ||
+            path.endsWith(".png") ||
+            path.endsWith(".jpg") ||
+            path.endsWith(".jpeg") ||
+            path.endsWith(".webp") ||
+            path.endsWith(".gif")
+    }
+
     fun classifyStreamUrl(rawUrl: String): StreamKind {
         val trimmed = rawUrl.trim()
         if (!trimmed.startsWith("https://", ignoreCase = true)) return StreamKind.NONE
@@ -327,7 +338,6 @@ class WebViewStreamExtractor(private val appContext: Context) {
             webView?.let { wv ->
                 runCatching {
                     wv.stopLoading()
-                    wv.loadUrl("about:blank")
                     wv.onPause()
                     wv.removeJavascriptInterface("SvtvStreamBridge")
                     wv.removeAllViews()
@@ -345,25 +355,29 @@ class WebViewStreamExtractor(private val appContext: Context) {
                 )
                 layout(0, 0, 1280, 720)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+                    setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true)
                 }
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
+                settings.databaseEnabled = true
+                settings.loadsImagesAutomatically = false
+                settings.blockNetworkImage = true
+                settings.allowFileAccess = false
+                settings.allowContentAccess = false
                 settings.mediaPlaybackRequiresUserGesture = false
                 settings.javaScriptCanOpenWindowsAutomatically = false
                 settings.setSupportMultipleWindows(false)
                 settings.userAgentString = CustomHeaderConfig.MOBILE_CHROME_UA
                 settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
 
-                addJavascriptInterface(object {
-                    @JavascriptInterface
-                    fun onCandidateUrl(url: String?, pageReferer: String?) {
-                        if (url.isNullOrBlank()) return
+                addJavascriptInterface(
+                    ExtractorJsBridge { foundUrl, pageReferer ->
                         mainHandler.post {
-                            submitCandidate(url, null, pageReferer)
+                            submitCandidate(foundUrl, null, pageReferer)
                         }
-                    }
-                }, "SvtvStreamBridge")
+                    },
+                    "SvtvStreamBridge"
+                )
 
                 webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(
@@ -406,6 +420,13 @@ class WebViewStreamExtractor(private val appContext: Context) {
                                 mainHandler.post {
                                     submitCandidate(reqUrl, headersCopy, embedUrl)
                                 }
+                            } else if (StreamUrlClassifier.isHeavySegmentOrAsset(reqUrl)) {
+                                // Prevent offscreen extractor from downloading/decoding heavy video chunks or images
+                                return WebResourceResponse(
+                                    "application/octet-stream",
+                                    null,
+                                    ByteArrayInputStream(ByteArray(0))
+                                )
                             }
                         }
                         return super.shouldInterceptRequest(view, request)
@@ -437,9 +458,13 @@ class WebViewStreamExtractor(private val appContext: Context) {
                 webChromeClient = object : WebChromeClient() {
                     override fun onProgressChanged(view: WebView?, newProgress: Int) {
                         super.onProgressChanged(view, newProgress)
-                        if (newProgress >= 75) {
+                        if (newProgress == 100) {
                             view?.evaluateJavascript(EXTRACTOR_SNIFFER_JS, null)
                         }
+                    }
+
+                    override fun onPermissionRequest(request: android.webkit.PermissionRequest?) {
+                        request?.deny()
                     }
                 }
             }
@@ -459,6 +484,17 @@ class WebViewStreamExtractor(private val appContext: Context) {
         }
     }
 
+    private class ExtractorJsBridge(
+        private val onUrl: (String, String?) -> Unit
+    ) {
+        @JavascriptInterface
+        fun onCandidateUrl(url: String?, pageReferer: String?) {
+            if (!url.isNullOrBlank()) {
+                onUrl(url, pageReferer)
+            }
+        }
+    }
+
     companion object {
         private const val TAG = "SVTVStreamExtractor"
 
@@ -466,6 +502,15 @@ class WebViewStreamExtractor(private val appContext: Context) {
             (function() {
               if (typeof document === 'undefined') return;
               try { window.open = function() { return null; }; } catch (e) {}
+
+              if (!window.__svtvEmeGuarded && typeof navigator !== 'undefined' && navigator.requestMediaKeySystemAccess) {
+                window.__svtvEmeGuarded = true;
+                try {
+                  navigator.requestMediaKeySystemAccess = function() {
+                    return Promise.reject(new DOMException('Unsupported keySystem', 'NotSupportedError'));
+                  };
+                } catch (e) {}
+              }
 
               function report(u) {
                 try {
@@ -506,6 +551,9 @@ class WebViewStreamExtractor(private val appContext: Context) {
                     if (v.currentSrc) report(v.currentSrc);
                     if (v.src) report(v.src);
                     if (v.muted !== undefined && !v.muted) v.muted = true;
+                    if (v.pause && !v.paused) {
+                      try { v.pause(); } catch (e) {}
+                    }
                   }
                   if (!window.__svtvExtractorClicked) {
                     var btns = document.querySelectorAll(
@@ -529,11 +577,11 @@ class WebViewStreamExtractor(private val appContext: Context) {
                 window.__svtvSniffTimer = setInterval(function() {
                   count++;
                   scanDomAndClickPlay();
-                  if (count >= 14) {
+                  if (count >= 12) {
                     clearInterval(window.__svtvSniffTimer);
                     window.__svtvSniffTimer = null;
                   }
-                }, 600);
+                }, 650);
               }
             })();
         """

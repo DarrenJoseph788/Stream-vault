@@ -1,6 +1,9 @@
 package com.example.ui.components
 
-import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -11,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -19,16 +23,19 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Key
-import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -39,39 +46,38 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
+import com.example.BuildConfig
 import com.example.R
 import com.example.data.local.DownloadEntity
 import com.example.data.local.DownloadStatus
-import com.example.data.model.AdMobSettings
-import com.example.data.model.BannerVisibilityState
 import com.example.data.model.CustomHeaderConfig
 import com.example.data.model.DownloadQuality
-import com.example.data.model.InterstitialLoadState
 import com.example.data.remote.StreamResolutionResult
 import com.example.ui.theme.AppleBlue
 import com.example.ui.theme.AppleCardSurface
@@ -86,8 +92,11 @@ import com.example.ui.theme.ApplePureWhite
 import com.example.ui.theme.AppleRed
 import com.example.ui.theme.AppleTextPrimary
 import com.example.ui.theme.AppleTextSecondary
+import com.example.ui.util.AppUpdateChecker
+import com.example.ui.util.AppUpdateResult
 import com.example.ui.util.DownloadFilenameFormatter
 import com.example.ui.util.formatBytes
+import kotlinx.coroutines.launch
 
 data class DownloadTarget(
     val tmdbId: Int,
@@ -105,44 +114,36 @@ data class DownloadTarget(
         get() = DownloadEntity.buildId(mediaType, tmdbId, season, episode)
 }
 
+private sealed interface UpdateUiState {
+    data object Idle : UpdateUiState
+    data object Checking : UpdateUiState
+    data class Result(val result: AppUpdateResult) : UpdateUiState
+}
+
 @Composable
 fun StreamVaultSettingsDialog(
-    connection: com.example.data.local.TmdbConnectionConfig,
-    onSaveProxyUrl: (String) -> Unit,
-    onClearProxyUrl: () -> Unit,
-    onSaveApiKey: (String) -> Unit,
-    onClearApiKey: () -> Unit,
-    adMobSettings: AdMobSettings,
-    isAdMobInitialized: Boolean,
-    bannerState: BannerVisibilityState,
-    bannerStatusMessage: String,
-    interstitialState: InterstitialLoadState,
-    interstitialStatusMessage: String,
-    adMobLogs: List<String>,
-    onUpdateAdMobSettings: (AdMobSettings) -> Unit,
-    onResetAdMobTestIds: () -> Unit,
-    onShowBanner: () -> Unit,
-    onHideBanner: () -> Unit,
-    onRemoveBanner: () -> Unit,
-    onLoadInterstitial: () -> Unit,
-    onShowInterstitial: (Activity?) -> Unit,
-    onLoadAndShowInterstitial: (Activity?) -> Unit,
-    onClearAdMobLogs: () -> Unit,
+    onShowFeedback: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var selectedTab by remember { mutableStateOf(0) }
-    var useProxyMode by remember(connection.isUsingLocalKey, connection.isUsingProxy) {
-        mutableStateOf(!connection.isUsingLocalKey)
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    var showTermsDialog by remember { mutableStateOf(false) }
+    var updateState by remember { mutableStateOf<UpdateUiState>(UpdateUiState.Idle) }
+
+    fun openExternalLink(url: String) {
+        openExternalUrl(context, url) {
+            onShowFeedback("No browser or Telegram app found. Visit $url")
+        }
     }
-    var proxyUrlInput by remember(connection.proxyUrl, connection.isUsingLocalProxyOverride) {
-        mutableStateOf(
-            if (connection.isUsingLocalProxyOverride) connection.proxyUrl else ""
-        )
+
+    fun triggerUpdateCheck() {
+        if (updateState is UpdateUiState.Checking) return
+        updateState = UpdateUiState.Checking
+        coroutineScope.launch {
+            val result = AppUpdateChecker.checkForUpdates(BuildConfig.VERSION_NAME)
+            updateState = UpdateUiState.Result(result)
+        }
     }
-    var apiKeyInput by remember(connection.isUsingLocalKey, connection.apiKey) {
-        mutableStateOf(if (connection.isUsingLocalKey) connection.apiKey else "")
-    }
-    var showKey by remember { mutableStateOf(false) }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -167,341 +168,567 @@ fun StreamVaultSettingsDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "Settings",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = AppleTextPrimary
-                    )
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Filled.Close, contentDescription = "Close", tint = AppleTextSecondary)
-                    }
-                }
-
-                // Segmented pill selector
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    FilterChip(
-                        selected = selectedTab == 0,
-                        onClick = { selectedTab = 0 },
-                        label = { Text("TMDB Connection") },
-                        shape = CircleShape,
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = ApplePureWhite,
-                            selectedLabelColor = AppleObsidian,
-                            containerColor = AppleFrostedPill,
-                            labelColor = AppleTextSecondary
-                        ),
-                        border = FilterChipDefaults.filterChipBorder(
-                            enabled = true,
-                            selected = selectedTab == 0,
-                            borderColor = AppleHairline,
-                            selectedBorderColor = ApplePureWhite
-                        ),
-                        modifier = Modifier.testTag("settings_tab_tmdb")
-                    )
-                    FilterChip(
-                        selected = selectedTab == 1,
-                        onClick = { selectedTab = 1 },
-                        label = { Text("AdMob Controls") },
-                        shape = CircleShape,
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = ApplePureWhite,
-                            selectedLabelColor = AppleObsidian,
-                            containerColor = AppleFrostedPill,
-                            labelColor = AppleTextSecondary
-                        ),
-                        border = FilterChipDefaults.filterChipBorder(
-                            enabled = true,
-                            selected = selectedTab == 1,
-                            borderColor = AppleHairline,
-                            selectedBorderColor = ApplePureWhite
-                        ),
-                        modifier = Modifier.testTag("settings_tab_admob")
-                    )
-                }
-
-                if (selectedTab == 0) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Key,
-                            contentDescription = null,
-                            tint = ApplePureWhite,
-                            modifier = Modifier.size(18.dp)
-                        )
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = stringResource(R.string.settings_title),
-                            style = MaterialTheme.typography.titleMedium,
+                            text = stringResource(R.string.settings_title_main),
+                            style = MaterialTheme.typography.titleLarge,
                             color = AppleTextPrimary
                         )
-                    }
-
-                    Text(
-                        text = stringResource(R.string.settings_subtitle),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = AppleTextSecondary
-                    )
-
-                    Surface(
-                        color = AppleCardSurface,
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(
-                            1.dp,
-                            when {
-                                connection.isUsingLocalProxyOverride || connection.isUsingLocalKey -> AppleBlue.copy(alpha = 0.5f)
-                                connection.hasBuiltInProxy -> AppleMint.copy(alpha = 0.5f)
-                                else -> AppleRed.copy(alpha = 0.45f)
-                            }
+                        Text(
+                            text = "SVTV · v${BuildConfig.VERSION_NAME}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = AppleTextSecondary
                         )
+                    }
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("close_settings_dialog_button")
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Info,
-                                contentDescription = null,
-                                tint = when {
-                                    connection.isUsingLocalProxyOverride || connection.isUsingLocalKey -> AppleBlue
-                                    connection.hasBuiltInProxy -> AppleMint
-                                    else -> AppleRed
-                                },
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = "Close settings",
+                            tint = AppleTextSecondary
+                        )
+                    }
+                }
+
+                SettingsActionCard(
+                    icon = Icons.AutoMirrored.Filled.Send,
+                    iconTint = AppleBlue,
+                    title = stringResource(R.string.settings_contact_us_title),
+                    subtitle = stringResource(R.string.settings_contact_us_subtitle),
+                    trailingContent = {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                            contentDescription = null,
+                            tint = AppleTextSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    },
+                    onClick = { openExternalLink(AppUpdateChecker.CONTACT_TELEGRAM_URL) },
+                    modifier = Modifier.testTag("settings_contact_us_button")
+                )
+
+                SettingsActionCard(
+                    icon = Icons.Filled.Description,
+                    iconTint = ApplePureWhite,
+                    title = stringResource(R.string.settings_terms_title),
+                    subtitle = stringResource(R.string.settings_terms_subtitle),
+                    trailingContent = {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = AppleTextSecondary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    },
+                    onClick = { showTermsDialog = true },
+                    modifier = Modifier.testTag("settings_terms_of_use_button")
+                )
+
+                SettingsActionCard(
+                    icon = Icons.Filled.SystemUpdate,
+                    iconTint = AppleMint,
+                    title = stringResource(R.string.settings_updates_title),
+                    subtitle = stringResource(
+                        R.string.settings_updates_subtitle,
+                        BuildConfig.VERSION_NAME,
+                        BuildConfig.VERSION_CODE
+                    ),
+                    trailingContent = {
+                        if (updateState is UpdateUiState.Checking) {
+                            CircularProgressIndicator(
+                                color = AppleMint,
+                                strokeWidth = 2.dp,
                                 modifier = Modifier.size(18.dp)
                             )
-                            Text(
-                                text = when {
-                                    connection.isUsingLocalProxyOverride ->
-                                        "Custom keyless proxy active (${connection.proxyUrl}). No TMDB key is stored in the APK."
-                                    connection.isUsingLocalKey ->
-                                        "Personal TMDB key active on this device only (never compiled into the APK)."
-                                    connection.hasBuiltInProxy ->
-                                        "Keyless proxy URL is active. TMDB loads via your server proxy with zero API keys inside the APK."
-                                    else ->
-                                        "No TMDB proxy URL or local key configured yet. Deploy tmdb-proxy/ and enter its URL below, or paste a personal TMDB v3 key."
-                                },
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = AppleTextSecondary
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.Refresh,
+                                contentDescription = null,
+                                tint = AppleTextSecondary,
+                                modifier = Modifier.size(18.dp)
                             )
                         }
-                    }
+                    },
+                    onClick = { triggerUpdateCheck() },
+                    modifier = Modifier.testTag("settings_check_updates_button")
+                )
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                AnimatedVisibility(visible = updateState !is UpdateUiState.Idle) {
+                    UpdateCheckStatusBanner(
+                        state = updateState,
+                        onRetry = { triggerUpdateCheck() },
+                        onOpenReleaseChannel = { openExternalLink(AppUpdateChecker.CONTACT_TELEGRAM_URL) }
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        border = BorderStroke(1.dp, AppleFrostedBorder),
+                        shape = CircleShape,
+                        modifier = Modifier.height(48.dp)
                     ) {
-                        FilterChip(
-                            selected = useProxyMode,
-                            onClick = { useProxyMode = true },
-                            label = { Text("Keyless Proxy") },
-                            shape = CircleShape,
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = AppleBlue,
-                                selectedLabelColor = ApplePureWhite,
-                                containerColor = AppleFrostedPill,
-                                labelColor = AppleTextSecondary
-                            ),
-                            modifier = Modifier.testTag("mode_chip_proxy")
-                        )
-                        FilterChip(
-                            selected = !useProxyMode,
-                            onClick = { useProxyMode = false },
-                            label = { Text("Device-Only Key") },
-                            shape = CircleShape,
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = AppleBlue,
-                                selectedLabelColor = ApplePureWhite,
-                                containerColor = AppleFrostedPill,
-                                labelColor = AppleTextSecondary
-                            ),
-                            modifier = Modifier.testTag("mode_chip_key")
-                        )
+                        Text("Close", color = AppleTextPrimary)
                     }
+                }
+            }
+        }
+    }
 
-                    if (useProxyMode) {
-                        OutlinedTextField(
-                            value = proxyUrlInput,
-                            onValueChange = { proxyUrlInput = it },
-                            label = { Text("Backend TMDB Proxy URL") },
-                            placeholder = {
-                                Text(
-                                    if (connection.hasBuiltInProxy) "Override: ${connection.builtInProxyUrl}"
-                                    else "https://svtv-tmdb-proxy.yourname.workers.dev/"
-                                )
-                            },
-                            leadingIcon = {
-                                Icon(Icons.Filled.Link, contentDescription = null, tint = AppleTextSecondary)
-                            },
-                            singleLine = true,
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = ApplePureWhite,
-                                unfocusedBorderColor = AppleFrostedBorder,
-                                focusedTextColor = AppleTextPrimary,
-                                unfocusedTextColor = AppleTextPrimary,
-                                focusedLabelColor = ApplePureWhite,
-                                unfocusedLabelColor = AppleTextSecondary
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("tmdb_proxy_url_input")
-                        )
+    if (showTermsDialog) {
+        TermsOfUseDialog(
+            onOpenContact = { openExternalLink(AppUpdateChecker.CONTACT_TELEGRAM_URL) },
+            onDismiss = { showTermsDialog = false }
+        )
+    }
+}
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (connection.isUsingLocalProxyOverride || connection.isUsingLocalKey) {
-                                TextButton(
-                                    onClick = {
-                                        onClearProxyUrl()
-                                        onClearApiKey()
-                                        onDismiss()
-                                    },
-                                    modifier = Modifier.testTag("clear_proxy_url_button")
-                                ) {
-                                    Text(
-                                        text = if (connection.hasBuiltInProxy) "Use Bundled Proxy" else "Clear Proxy",
-                                        color = AppleRed
-                                    )
-                                }
-                            } else {
-                                Spacer(modifier = Modifier.width(1.dp))
-                            }
+@Composable
+private fun SettingsActionCard(
+    icon: ImageVector,
+    iconTint: Color,
+    title: String,
+    subtitle: String,
+    trailingContent: @Composable () -> Unit,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        color = AppleCardSurface,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, AppleHairline),
+        modifier = modifier
+            .fillMaxWidth()
+            .minimumInteractiveComponentSize()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(iconTint.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = AppleTextPrimary,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = AppleTextSecondary
+                )
+            }
+            trailingContent()
+        }
+    }
+}
 
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(
-                                    onClick = onDismiss,
-                                    border = BorderStroke(1.dp, AppleFrostedBorder),
-                                    shape = CircleShape
-                                ) {
-                                    Text("Close", color = AppleTextSecondary)
-                                }
-                                Button(
-                                    onClick = {
-                                        onSaveProxyUrl(proxyUrlInput.trim())
-                                        onDismiss()
-                                    },
-                                    enabled = proxyUrlInput.isNotBlank(),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = ApplePureWhite,
-                                        contentColor = AppleObsidian
-                                    ),
-                                    shape = CircleShape,
-                                    modifier = Modifier.testTag("save_proxy_url_button")
-                                ) {
-                                    Text("Save Proxy", fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        }
-                    } else {
-                        OutlinedTextField(
-                            value = apiKeyInput,
-                            onValueChange = { apiKeyInput = it },
-                            label = { Text(stringResource(R.string.api_key_label)) },
-                            placeholder = {
-                                Text("Paste TMDB v3 API key (32-char hex)…")
-                            },
-                            singleLine = true,
-                            visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
-                            trailingIcon = {
-                                IconButton(onClick = { showKey = !showKey }) {
-                                    Icon(
-                                        imageVector = if (showKey) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                                        contentDescription = if (showKey) "Hide key" else "Show key",
-                                        tint = AppleTextSecondary
-                                    )
-                                }
-                            },
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = ApplePureWhite,
-                                unfocusedBorderColor = AppleFrostedBorder,
-                                focusedTextColor = AppleTextPrimary,
-                                unfocusedTextColor = AppleTextPrimary,
-                                focusedLabelColor = ApplePureWhite,
-                                unfocusedLabelColor = AppleTextSecondary
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("tmdb_api_key_input")
-                        )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (connection.isUsingLocalKey) {
-                                TextButton(
-                                    onClick = {
-                                        onClearApiKey()
-                                        onDismiss()
-                                    },
-                                    modifier = Modifier.testTag("clear_api_key_button")
-                                ) {
-                                    Text(
-                                        text = if (connection.hasBuiltInProxy) "Use Bundled Proxy" else stringResource(R.string.clear_key),
-                                        color = AppleRed
-                                    )
-                                }
-                            } else {
-                                Spacer(modifier = Modifier.width(1.dp))
-                            }
-
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(
-                                    onClick = onDismiss,
-                                    border = BorderStroke(1.dp, AppleFrostedBorder),
-                                    shape = CircleShape
-                                ) {
-                                    Text("Close", color = AppleTextSecondary)
-                                }
-                                Button(
-                                    onClick = {
-                                        onSaveApiKey(apiKeyInput.trim())
-                                        onDismiss()
-                                    },
-                                    enabled = apiKeyInput.isNotBlank(),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = ApplePureWhite,
-                                        contentColor = AppleObsidian
-                                    ),
-                                    shape = CircleShape,
-                                    modifier = Modifier.testTag("save_api_key_button")
-                                ) {
-                                    Text(stringResource(R.string.save_key), fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    AdMobControlsSection(
-                        settings = adMobSettings,
-                        isSdkInitialized = isAdMobInitialized,
-                        bannerState = bannerState,
-                        bannerStatusMessage = bannerStatusMessage,
-                        interstitialState = interstitialState,
-                        interstitialStatusMessage = interstitialStatusMessage,
-                        statusLogs = adMobLogs,
-                        onUpdateSettings = onUpdateAdMobSettings,
-                        onResetToTestIds = onResetAdMobTestIds,
-                        onShowBanner = onShowBanner,
-                        onHideBanner = onHideBanner,
-                        onRemoveBanner = onRemoveBanner,
-                        onLoadInterstitial = onLoadInterstitial,
-                        onShowInterstitial = onShowInterstitial,
-                        onLoadAndShowInterstitial = onLoadAndShowInterstitial,
-                        onClearLogs = onClearAdMobLogs
+@Composable
+private fun UpdateCheckStatusBanner(
+    state: UpdateUiState,
+    onRetry: () -> Unit,
+    onOpenReleaseChannel: () -> Unit
+) {
+    when (state) {
+        UpdateUiState.Idle -> Unit
+        UpdateUiState.Checking -> {
+            Surface(
+                color = AppleCardSurface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, AppleHairline),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("update_status_checking")
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    CircularProgressIndicator(
+                        color = AppleBlue,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Checking for newer SVTV versions…",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = AppleTextSecondary
                     )
                 }
             }
         }
+        is UpdateUiState.Result -> {
+            when (val res = state.result) {
+                is AppUpdateResult.UpdateAvailable -> {
+                    Surface(
+                        color = AppleBlue.copy(alpha = 0.12f),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, AppleBlue.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("update_status_available")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.SystemUpdate,
+                                    contentDescription = null,
+                                    tint = AppleBlue,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "Update Available: v${res.latestVersion}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = AppleTextPrimary,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Text(
+                                text = "A newer version of SVTV is available (you are running v${res.currentVersion}). Download the latest release from our Telegram channel.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = AppleTextSecondary
+                            )
+                            Button(
+                                onClick = onOpenReleaseChannel,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = ApplePureWhite,
+                                    contentColor = AppleObsidian
+                                ),
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .height(44.dp)
+                                    .testTag("open_update_channel_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("Get Update", fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+                is AppUpdateResult.UpToDate -> {
+                    Surface(
+                        color = AppleMint.copy(alpha = 0.10f),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, AppleMint.copy(alpha = 0.4f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("update_status_up_to_date")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.CheckCircle,
+                                    contentDescription = null,
+                                    tint = AppleMint,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "You're up to date (v${res.currentVersion})",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = AppleMint,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            Text(
+                                text = "No newer release was found. Follow t.me/svtvmovies for upcoming versions and announcements.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = AppleTextSecondary
+                            )
+                            TextButton(
+                                onClick = onOpenReleaseChannel,
+                                modifier = Modifier.testTag("visit_release_channel_button")
+                            ) {
+                                Text("Open t.me/svtvmovies", color = AppleBlue)
+                            }
+                        }
+                    }
+                }
+                is AppUpdateResult.CheckFailed -> {
+                    Surface(
+                        color = AppleCardSurface,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, AppleHairline),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("update_status_failed")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Warning,
+                                    contentDescription = null,
+                                    tint = AppleTextSecondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "Update Check Unavailable",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = AppleTextPrimary,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            Text(
+                                text = res.message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = AppleTextSecondary
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = onRetry,
+                                    border = BorderStroke(1.dp, AppleFrostedBorder),
+                                    shape = CircleShape
+                                ) {
+                                    Text("Retry", color = AppleTextPrimary)
+                                }
+                                TextButton(onClick = onOpenReleaseChannel) {
+                                    Text("Open Telegram", color = AppleBlue)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun TermsOfUseDialog(
+    onOpenContact: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            color = AppleModalSurface,
+            shape = RoundedCornerShape(24.dp),
+            border = BorderStroke(1.dp, AppleFrostedBorder),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 24.dp)
+                .testTag("terms_of_use_dialog")
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(AppleFrostedPill),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Description,
+                                contentDescription = null,
+                                tint = ApplePureWhite,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Column {
+                            Text(
+                                text = stringResource(R.string.terms_doc_title),
+                                style = MaterialTheme.typography.titleLarge,
+                                color = AppleTextPrimary
+                            )
+                            Text(
+                                text = stringResource(R.string.terms_doc_updated),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = AppleTextSecondary
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = "Close terms of use",
+                            tint = AppleTextSecondary
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    TermsSectionCard(
+                        title = stringResource(R.string.terms_section_acceptance_title),
+                        body = stringResource(R.string.terms_section_acceptance_body)
+                    )
+                    TermsSectionCard(
+                        title = stringResource(R.string.terms_section_service_title),
+                        body = stringResource(R.string.terms_section_service_body)
+                    )
+                    TermsSectionCard(
+                        title = stringResource(R.string.terms_section_tmdb_title),
+                        body = stringResource(R.string.terms_section_tmdb_body)
+                    )
+                    TermsSectionCard(
+                        title = stringResource(R.string.terms_section_downloads_title),
+                        body = stringResource(R.string.terms_section_downloads_body)
+                    )
+                    TermsSectionCard(
+                        title = stringResource(R.string.terms_section_privacy_title),
+                        body = stringResource(R.string.terms_section_privacy_body)
+                    )
+                    TermsSectionCard(
+                        title = stringResource(R.string.terms_section_contact_title),
+                        body = stringResource(R.string.terms_section_contact_body)
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(
+                        onClick = onOpenContact,
+                        modifier = Modifier.testTag("terms_contact_support_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Send,
+                            contentDescription = null,
+                            tint = AppleBlue,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Contact Support", color = AppleBlue)
+                    }
+
+                    Button(
+                        onClick = onDismiss,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = ApplePureWhite,
+                            contentColor = AppleObsidian
+                        ),
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("close_terms_of_use_button")
+                    ) {
+                        Text("Close", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TermsSectionCard(
+    title: String,
+    body: String
+) {
+    Surface(
+        color = AppleCardSurface,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, AppleHairline),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = AppleTextPrimary,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                text = body,
+                style = MaterialTheme.typography.bodySmall,
+                color = AppleTextSecondary
+            )
+        }
+    }
+}
+
+private fun openExternalUrl(
+    context: Context,
+    url: String,
+    onFailure: () -> Unit
+) {
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    val launched = runCatching {
+        context.startActivity(intent)
+    }.isSuccess
+    if (!launched) {
+        onFailure()
     }
 }
 
@@ -967,7 +1194,6 @@ private fun ExistingDownloadStatusCard(
                             Text("Play Offline", fontWeight = FontWeight.Bold)
                         }
                     }
-                    else -> Unit
                 }
 
                 Box(

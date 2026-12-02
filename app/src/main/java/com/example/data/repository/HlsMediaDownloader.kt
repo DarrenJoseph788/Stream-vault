@@ -2,6 +2,7 @@ package com.example.data.repository
 
 import android.content.ContentValues
 import android.content.Context
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -260,6 +261,12 @@ class HlsMediaDownloader(private val context: Context) {
 
         return@withContext runCatching {
             sourceFile.copyTo(destFile, overwrite = true)
+            MediaScannerConnection.scanFile(
+                context,
+                arrayOf(destFile.absolutePath),
+                arrayOf("video/mp4"),
+                null
+            )
             Triple(Uri.fromFile(destFile).toString(), destFile.absolutePath, destFile.length())
         }.getOrNull()
     }

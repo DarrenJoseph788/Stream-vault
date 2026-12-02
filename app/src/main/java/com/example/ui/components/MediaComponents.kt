@@ -122,7 +122,6 @@ fun StreamVaultTopBar(
     searchQuery: String,
     onSearchQueryChange: (String) -> Unit,
     onClearSearch: () -> Unit,
-    hasApiKey: Boolean,
     onOpenSettings: () -> Unit,
     showInlineTabs: Boolean = false,
     tabs: List<NavTabSpec> = emptyList(),
@@ -235,32 +234,21 @@ fun StreamVaultTopBar(
                         }
                     }
 
-                    Box {
-                        Surface(
-                            onClick = onOpenSettings,
-                            color = AppleFrostedPill,
-                            shape = CircleShape,
-                            border = BorderStroke(1.dp, AppleHairline),
-                            modifier = Modifier
-                                .size(42.dp)
-                                .testTag("settings_button")
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Filled.Settings,
-                                    contentDescription = "Settings and AdMob Controls",
-                                    tint = AppleTextPrimary,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
-                        if (!hasApiKey) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .size(9.dp)
-                                    .clip(CircleShape)
-                                    .background(AppleBlue)
+                    Surface(
+                        onClick = onOpenSettings,
+                        color = AppleFrostedPill,
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, AppleHairline),
+                        modifier = Modifier
+                            .size(42.dp)
+                            .testTag("settings_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Filled.Settings,
+                                contentDescription = "Settings",
+                                tint = AppleTextPrimary,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
@@ -949,13 +937,13 @@ fun ApiKeyOnboardingCard(
             }
 
             Text(
-                text = "Connect TMDB Without Keys in APK",
+                text = "Catalog Service Unavailable",
                 style = MaterialTheme.typography.headlineMedium,
                 color = AppleTextPrimary
             )
 
             Text(
-                text = "No TMDB key is compiled into SVTV. Point Settings to your backend proxy URL (tmdb-proxy/) or enter a personal TMDB key stored only on this device.",
+                text = "No TMDB proxy URL or API secret was bundled into this build. Configure TMDB_PROXY_URL or TMDB_API_KEY in Secrets before building the APK.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = AppleTextSecondary
             )
@@ -971,9 +959,9 @@ fun ApiKeyOnboardingCard(
                     .height(48.dp)
                     .testTag("onboarding_configure_key_button")
             ) {
-                Icon(imageVector = Icons.Filled.Key, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(imageVector = Icons.Filled.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Configure TMDB Connection", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                Text("Support & Updates", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
             }
         }
     }
@@ -1054,7 +1042,7 @@ fun ErrorStateCard(
                     ) {
                         Icon(Icons.Filled.Settings, contentDescription = null, tint = AppleTextPrimary, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Settings", color = AppleTextPrimary)
+                        Text("Support", color = AppleTextPrimary)
                     }
                 }
             }

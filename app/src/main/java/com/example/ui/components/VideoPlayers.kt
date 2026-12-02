@@ -104,7 +104,37 @@ import com.example.ui.theme.ApplePureWhite
 import com.example.ui.theme.AppleTextPrimary
 import com.example.ui.theme.AppleTextSecondary
 
-private const val MAX_RENDERER_RECOVERY_ATTEMPTS = 3
+private const val MAX_RENDERER_RECOVERY_ATTEMPTS = 1
+
+private fun isRunningOnEmulator(): Boolean {
+    return Build.FINGERPRINT.startsWith("generic") ||
+        Build.FINGERPRINT.startsWith("unknown") ||
+        Build.FINGERPRINT.contains("emulator", ignoreCase = true) ||
+        Build.MODEL.contains("google_sdk") ||
+        Build.MODEL.contains("Emulator") ||
+        Build.MODEL.contains("Android SDK built for x86") ||
+        Build.MANUFACTURER.contains("Genymotion") ||
+        Build.HARDWARE.contains("goldfish") ||
+        Build.HARDWARE.contains("ranchu") ||
+        (Build.BRAND.startsWith("generic") && Build.DEVICE.startsWith("generic")) ||
+        "google_sdk" == Build.PRODUCT ||
+        Build.PRODUCT.contains("sdk", ignoreCase = true) ||
+        Build.PRODUCT.contains("emulator", ignoreCase = true)
+}
+
+private const val EMULATOR_EME_GUARD_JS = """
+(function() {
+  if (window.__svtvEmeGuarded || typeof navigator === 'undefined') return;
+  if (navigator.requestMediaKeySystemAccess) {
+    window.__svtvEmeGuarded = true;
+    try {
+      navigator.requestMediaKeySystemAccess = function() {
+        return Promise.reject(new DOMException('Unsupported keySystem', 'NotSupportedError'));
+      };
+    } catch (e) {}
+  }
+})();
+"""
 
 private const val PLAYER_ENHANCEMENT_JS = """
 (function() {
@@ -431,6 +461,7 @@ fun EmbedWebViewBox(
     var activeWebView by remember { mutableStateOf<WebView?>(null) }
     val destroyedWebViews = remember { mutableSetOf<WebView>() }
     val allowedHost = remember(url) { runCatching { Uri.parse(url).host?.lowercase() }.getOrNull() }
+    val isEmulator = remember { isRunningOnEmulator() }
 
     LaunchedEffect(url) {
         crashCount = 0
@@ -549,6 +580,11 @@ fun EmbedWebViewBox(
                             }
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
+                            settings.databaseEnabled = true
+                            settings.allowFileAccess = false
+                            settings.allowContentAccess = false
+                            @Suppress("DEPRECATION")
+                            settings.setGeolocationEnabled(false)
                             settings.mediaPlaybackRequiresUserGesture = false
                             settings.javaScriptCanOpenWindowsAutomatically = false
                             settings.setSupportMultipleWindows(false)
@@ -605,6 +641,9 @@ fun EmbedWebViewBox(
                                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                                     super.onPageStarted(view, url, favicon)
                                     if (view != null && view !in destroyedWebViews) {
+                                        if (isEmulator) {
+                                            view.evaluateJavascript(EMULATOR_EME_GUARD_JS, null)
+                                        }
                                         view.evaluateJavascript(PLAYER_ENHANCEMENT_JS, null)
                                     }
                                 }
@@ -612,6 +651,9 @@ fun EmbedWebViewBox(
                                 override fun onPageFinished(view: WebView?, url: String?) {
                                     super.onPageFinished(view, url)
                                     if (view != null && view !in destroyedWebViews) {
+                                        if (isEmulator) {
+                                            view.evaluateJavascript(EMULATOR_EME_GUARD_JS, null)
+                                        }
                                         view.evaluateJavascript(PLAYER_ENHANCEMENT_JS, null)
                                         view.requestFocus()
                                     }
@@ -659,6 +701,9 @@ fun EmbedWebViewBox(
                                 override fun onProgressChanged(view: WebView?, newProgress: Int) {
                                     super.onProgressChanged(view, newProgress)
                                     if (newProgress == 100 && view != null && view !in destroyedWebViews) {
+                                        if (isEmulator) {
+                                            view.evaluateJavascript(EMULATOR_EME_GUARD_JS, null)
+                                        }
                                         view.evaluateJavascript(PLAYER_ENHANCEMENT_JS, null)
                                     }
                                 }
@@ -695,7 +740,6 @@ fun EmbedWebViewBox(
                         if (destroyedWebViews.add(webView)) {
                             runCatching {
                                 webView.stopLoading()
-                                webView.loadUrl("about:blank")
                                 webView.onPause()
                                 webView.removeAllViews()
                                 (webView.parent as? ViewGroup)?.removeView(webView)

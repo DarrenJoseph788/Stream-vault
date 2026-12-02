@@ -185,7 +185,7 @@ class MediaRepository(
             Result.success(block(connection.requestApiKey))
         } catch (e: HttpException) {
             val message = when (e.code()) {
-                401 -> "TMDB rejected the request (401). Check your TMDB proxy worker secret or enter a valid TMDB v3 API key in Settings."
+                401 -> "TMDB rejected the request (401). Verify your TMDB proxy worker or Secrets configuration."
                 404 -> "Requested title was not found on TMDB."
                 429 -> "TMDB rate limit reached. Please wait a moment and try again."
                 else -> "TMDB API error (${e.code()}): ${e.message()}"

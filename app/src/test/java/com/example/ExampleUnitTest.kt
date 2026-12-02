@@ -1,14 +1,18 @@
 package com.example
 
 import android.app.DownloadManager
+import com.example.data.model.CustomHeaderConfig
 import com.example.data.model.DownloadQuality
 import com.example.data.remote.MediaStreamResolver
 import com.example.data.remote.StreamKind
+import com.example.data.remote.StreamResolutionResult
 import com.example.data.remote.StreamUrlClassifier
 import com.example.data.repository.DownloadRepository
+import com.example.ui.util.AppUpdateChecker
 import com.example.ui.util.DownloadFilenameFormatter
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -105,5 +109,42 @@ class ExampleUnitTest {
 
         val msgSpace = DownloadRepository.formatDownloadManagerReason(DownloadManager.ERROR_INSUFFICIENT_SPACE)
         assertTrue(msgSpace.contains(DownloadManager.ERROR_INSUFFICIENT_SPACE.toString()))
+    }
+
+    @Test
+    fun streamResolutionMessageAndHeaders_matchArchitectureRequirements() {
+        assertEquals(
+            "Offline download unavailable for this title",
+            StreamResolutionResult.DEFAULT_UNAVAILABLE_MESSAGE
+        )
+        val headers = CustomHeaderConfig(
+            referer = "https://vidlink.pro/",
+            userAgent = CustomHeaderConfig.MOBILE_CHROME_UA,
+            extraHeadersRaw = "Origin: https://vidlink.pro\nCookie: session=abc"
+        ).toHeaderMap()
+        assertEquals("https://vidlink.pro/", headers["Referer"])
+        assertEquals(CustomHeaderConfig.MOBILE_CHROME_UA, headers["User-Agent"])
+        assertEquals("https://vidlink.pro", headers["Origin"])
+        assertEquals("session=abc", headers["Cookie"])
+    }
+
+    @Test
+    fun appUpdateChecker_comparesVersionsAndExtractsLatestRelease() {
+        assertTrue(AppUpdateChecker.compareVersions("1.1", "1.0") > 0)
+        assertTrue(AppUpdateChecker.compareVersions("1.0.2", "1.0.1") > 0)
+        assertTrue(AppUpdateChecker.compareVersions("2.0", "1.9.9") > 0)
+        assertEquals(0, AppUpdateChecker.compareVersions("v1.0.0", "1.0"))
+        assertTrue(AppUpdateChecker.compareVersions("1.0", "1.2") < 0)
+
+        val sampleHtml = """
+            <div class="tgme_widget_message_text js-message_text" dir="auto">
+                SVTV v1.2 is out now with faster stream extraction!
+            </div>
+            <div class="tgme_widget_message_text js-message_text" dir="auto">
+                Update v1.3.1 available for download.
+            </div>
+        """.trimIndent()
+        assertEquals("1.3.1", AppUpdateChecker.extractLatestVersionFromHtml(sampleHtml))
+        assertNull(AppUpdateChecker.extractLatestVersionFromHtml("<div class=\"tgme_widget_message_text\">Welcome to SVTV Movies!</div>"))
     }
 }

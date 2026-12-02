@@ -8,7 +8,7 @@
     <string name="save_key">Save Key</string>
     <string name="clear_key">Clear Local Key</string>
     <string name="embed_disclaimer">Playback streams are loaded via vidlink.pro and compatible third-party embed sources using TMDB IDs. Availability and resolution depend on external media hosts.</string>
-    <string name="download_modal_note">SVTV automatically resolves direct media streams in the background and saves offline videos to Movies/SVTV/ via Android\'s native DownloadManager.</string>
+    <string name="download_modal_note">SVTV automatically resolves direct media streams in the background and saves offline videos directly to your Movies/SVTV/ folder.</string>
     <string name="clear_all_downloads">Clear All</string>
     <string name="settings_title_main">Settings</string>
     <string name="settings_contact_us_title">Contact Us</string>

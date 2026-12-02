@@ -117,7 +117,7 @@ fun DownloadsScreen(
                     color = AppleTextPrimary
                 )
                 Text(
-                    text = "Android DownloadManager · Movies/SVTV/",
+                    text = "Direct Stream · Movies/SVTV/",
                     style = MaterialTheme.typography.bodyMedium,
                     color = AppleTextSecondary
                 )

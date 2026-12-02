@@ -70,15 +70,19 @@ class MediaStreamResolver(context: Context) {
     ): StreamResolutionResult {
         val directTrimmed = directOverrideUrl.trim()
         if (directTrimmed.isNotEmpty() && isValidDirectMediaUrl(directTrimmed)) {
+            val cleanDirectHeaders = CustomHeaderConfig(
+                referer = "",
+                userAgent = CustomHeaderConfig.MOBILE_CHROME_UA
+            )
             val verifiedKind = verifyStreamEndpoint(
                 url = directTrimmed,
-                headers = CustomHeaderConfig(referer = preferredServer.originUrl)
+                headers = cleanDirectHeaders
             )
             if (verifiedKind != StreamKind.NONE) {
                 return StreamResolutionResult.Success(
                     streamUrl = directTrimmed,
                     kind = verifiedKind,
-                    headers = CustomHeaderConfig(referer = preferredServer.originUrl),
+                    headers = cleanDirectHeaders,
                     server = preferredServer
                 )
             }
@@ -147,8 +151,18 @@ class MediaStreamResolver(context: Context) {
             if (code in 200..399 && isMediaContentType(contentType, url)) {
                 return@withContext resolveKindFromResponse(contentType, url, urlKind)
             }
-            if (code == 401 || code == 403 || code == 404 || code == 410) {
+            if (code == 401 || code == 404 || code == 410) {
                 Log.w(TAG, "Rejected stream candidate HTTP $code for $url")
+                return@withContext StreamKind.NONE
+            }
+            if (code == 403 && headerMap.containsKey("Referer")) {
+                val noRefHeaders = mapOf("User-Agent" to CustomHeaderConfig.MOBILE_CHROME_UA)
+                val retryHead = probeRequest(okHttp, url, noRefHeaders, useHead = true)
+                if (retryHead != null && retryHead.first in 200..399 && isMediaContentType(retryHead.second, url)) {
+                    return@withContext resolveKindFromResponse(retryHead.second, url, urlKind)
+                }
+            } else if (code == 403) {
+                Log.w(TAG, "Rejected stream candidate HTTP 403 for $url")
                 return@withContext StreamKind.NONE
             }
         }
@@ -158,6 +172,13 @@ class MediaStreamResolver(context: Context) {
             val (code, contentType) = getResult
             if (code in 200..399 && isMediaContentType(contentType, url)) {
                 return@withContext resolveKindFromResponse(contentType, url, urlKind)
+            }
+            if (code == 403 && headerMap.containsKey("Referer")) {
+                val noRefHeaders = mapOf("User-Agent" to CustomHeaderConfig.MOBILE_CHROME_UA)
+                val retryGet = probeRequest(okHttp, url, noRefHeaders, useHead = false)
+                if (retryGet != null && retryGet.first in 200..399 && isMediaContentType(retryGet.second, url)) {
+                    return@withContext resolveKindFromResponse(retryGet.second, url, urlKind)
+                }
             }
             Log.w(TAG, "Rejected GET probe HTTP $code contentType=$contentType for $url")
             return@withContext StreamKind.NONE

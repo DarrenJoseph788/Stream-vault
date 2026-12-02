@@ -24,6 +24,7 @@ import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import com.example.data.model.CustomHeaderConfig
+import com.example.ui.util.StorageAccessHelper
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -45,6 +46,7 @@ class HlsMediaDownloader(private val context: Context) {
         hlsUrl: String,
         headers: CustomHeaderConfig,
         outputFileName: String,
+        grantedSafTreeUri: String = "",
         onProgress: suspend (downloadedBytes: Long, estimatedTotalBytes: Long) -> Unit
     ): Result<HlsDownloadOutcome> {
         val tempFile = File(context.cacheDir, "hls_tmp_${System.currentTimeMillis()}_$outputFileName")
@@ -142,7 +144,7 @@ class HlsMediaDownloader(private val context: Context) {
                 if (!tempFile.exists() || tempFile.length() <= 0L) {
                     return@withContext Result.failure(Exception("Downloaded HLS file was empty."))
                 }
-                persistTempMp4ToMovies(tempFile, outputFileName)
+                persistTempMp4ToMovies(tempFile, outputFileName, grantedSafTreeUri)
             }
         } catch (t: Throwable) {
             withContext(Dispatchers.Main) {
@@ -157,9 +159,36 @@ class HlsMediaDownloader(private val context: Context) {
 
     private fun persistTempMp4ToMovies(
         tempFile: File,
-        fileName: String
+        fileName: String,
+        grantedSafTreeUri: String
     ): Result<HlsDownloadOutcome> {
         val totalBytes = tempFile.length()
+
+        // Prefer writing directly into the user-granted SAF Movies/SVTV/ DocumentFile directory
+        if (StorageAccessHelper.hasPersistedSafGrant(context, grantedSafTreeUri)) {
+            val safDoc = StorageAccessHelper.createSvtvMp4Document(context, grantedSafTreeUri, fileName)
+            if (safDoc != null) {
+                val copiedToSaf = runCatching {
+                    context.contentResolver.openOutputStream(safDoc.uri, "w")?.use { out ->
+                        FileInputStream(tempFile).use { input ->
+                            input.copyTo(out)
+                        }
+                    } ?: error("Failed to open SAF output stream")
+                }.isSuccess
+                if (copiedToSaf) {
+                    val displayPath = "${Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES).absolutePath}/SVTV/$fileName"
+                    return Result.success(
+                        HlsDownloadOutcome(
+                            localFilePath = displayPath,
+                            fileUri = safDoc.uri.toString(),
+                            totalBytes = totalBytes
+                        )
+                    )
+                }
+                runCatching { safDoc.delete() }
+            }
+        }
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val resolver = context.contentResolver
             val values = ContentValues().apply {

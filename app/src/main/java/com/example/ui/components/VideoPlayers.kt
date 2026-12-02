@@ -19,8 +19,13 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import android.os.Handler
+import android.os.Looper
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
+import java.io.ByteArrayInputStream
+import java.util.Collections
+import java.util.WeakHashMap
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -54,6 +59,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -97,13 +103,94 @@ fun StreamEmbedWebView(
     embedUrl: String,
     reloadToken: Int,
     onStreamIntercepted: (url: String, headers: CustomHeaderConfig) -> Unit,
+    onLoadingChanged: (Boolean) -> Unit = {},
+    onPlaybackStateChanged: (isPlaying: Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     var isLoading by remember(embedUrl, reloadToken) { mutableStateOf(true) }
     var rendererCrashed by remember(embedUrl, reloadToken) { mutableStateOf(false) }
+    var useSoftwareLayer by remember(embedUrl, reloadToken) { mutableStateOf(false) }
+    var autoRecoveryAttempts by remember(embedUrl, reloadToken) { mutableIntStateOf(0) }
+    var pendingAutoRecover by remember(embedUrl, reloadToken) { mutableStateOf(false) }
     var pageError by remember(embedUrl, reloadToken) { mutableStateOf<String?>(null) }
     var localRetryToken by remember(embedUrl, reloadToken) { mutableIntStateOf(0) }
+    var webViewRefForProbe by remember(embedUrl, reloadToken) { mutableStateOf<WebView?>(null) }
+    val destroyedWebViews = remember { Collections.newSetFromMap(WeakHashMap<WebView, Boolean>()) }
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
+
+    fun destroyWebViewSafely(webView: WebView) {
+        if (destroyedWebViews.add(webView)) {
+            webView.stopLoading()
+            webView.onPause()
+            webView.webChromeClient = null
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                runCatching {
+                    webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_WAIVED, true)
+                }
+            }
+            webView.clearHistory()
+            runCatching { webView.destroy() }
+        }
+    }
+
+    LaunchedEffect(isLoading, rendererCrashed, pageError) {
+        onLoadingChanged(isLoading || rendererCrashed || pageError != null)
+        if (rendererCrashed || pageError != null) {
+            onPlaybackStateChanged(false)
+        }
+    }
+
+    // Poll HTML5 <video> element state when readable so paused videos keep controls accessible.
+    LaunchedEffect(isLoading, rendererCrashed, pageError, webViewRefForProbe) {
+        if (!isLoading && !rendererCrashed && pageError == null) {
+            onPlaybackStateChanged(true)
+            while (true) {
+                kotlinx.coroutines.delay(1500L)
+                val wv = webViewRefForProbe ?: break
+                if (!wv.isAttachedToWindow || destroyedWebViews.contains(wv)) break
+                runCatching {
+                    wv.evaluateJavascript(
+                        """
+                        (function() {
+                          try {
+                            var vids = document.querySelectorAll('video');
+                            if (!vids || vids.length === 0) return "unknown";
+                            for (var i = 0; i < vids.length; i++) {
+                              if (!vids[i].paused && !vids[i].ended && vids[i].readyState >= 2) {
+                                return "playing";
+                              }
+                            }
+                            for (var j = 0; j < vids.length; j++) {
+                              if (vids[j].currentTime > 0 && vids[j].paused) {
+                                return "paused";
+                              }
+                            }
+                            return "unknown";
+                          } catch (e) {
+                            return "unknown";
+                          }
+                        })();
+                        """.trimIndent()
+                    ) { state ->
+                        when (state?.trim('"')) {
+                            "playing" -> onPlaybackStateChanged(true)
+                            "paused" -> onPlaybackStateChanged(false)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(pendingAutoRecover) {
+        if (pendingAutoRecover) {
+            kotlinx.coroutines.delay(260L)
+            pendingAutoRecover = false
+            isLoading = true
+            localRetryToken++
+        }
+    }
 
     var customFullscreenView by remember { mutableStateOf<View?>(null) }
     var customViewCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
@@ -176,26 +263,15 @@ fun StreamEmbedWebView(
                 }
             }
         } else {
-            key(embedUrl, reloadToken, localRetryToken) {
-                var webViewRef by remember { mutableStateOf<WebView?>(null) }
-
-                DisposableEffect(embedUrl, reloadToken, localRetryToken) {
-                    onDispose {
-                        customViewCallback?.onCustomViewHidden()
-                        customViewCallback = null
-                        customFullscreenView = null
-                        webViewRef?.apply {
-                            stopLoading()
-                            onPause()
-                            webChromeClient = null
-                            loadUrl("about:blank")
-                            removeAllViews()
-                            destroy()
-                        }
-                        webViewRef = null
-                    }
+            DisposableEffect(Unit) {
+                onDispose {
+                    customViewCallback?.onCustomViewHidden()
+                    customViewCallback = null
+                    customFullscreenView = null
                 }
+            }
 
+            key(embedUrl, reloadToken, localRetryToken) {
                 AndroidView(
                     factory = { ctx ->
                         WebView(ctx).apply {
@@ -204,13 +280,20 @@ fun StreamEmbedWebView(
                                 ViewGroup.LayoutParams.MATCH_PARENT
                             )
                             setBackgroundColor(android.graphics.Color.BLACK)
+                            setLayerType(
+                                if (useSoftwareLayer) View.LAYER_TYPE_SOFTWARE else View.LAYER_TYPE_NONE,
+                                null
+                            )
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                                setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+                                setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true)
                             }
                             settings.apply {
                                 javaScriptEnabled = true
                                 domStorageEnabled = true
-                                databaseEnabled = true
+                                databaseEnabled = false
+                                allowFileAccess = false
+                                allowContentAccess = false
+                                setGeolocationEnabled(false)
                                 mediaPlaybackRequiresUserGesture = false
                                 mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                                 userAgentString = CustomHeaderConfig.MOBILE_CHROME_UA
@@ -218,6 +301,12 @@ fun StreamEmbedWebView(
                                 javaScriptCanOpenWindowsAutomatically = false
                                 loadWithOverviewMode = true
                                 useWideViewPort = true
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                                    offscreenPreRaster = false
+                                }
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                    safeBrowsingEnabled = false
+                                }
                             }
                             CookieManager.getInstance().setAcceptCookie(true)
                             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
@@ -261,6 +350,16 @@ fun StreamEmbedWebView(
                                     request: WebResourceRequest?
                                 ): WebResourceResponse? {
                                     val reqUrl = request?.url?.toString().orEmpty()
+                                    if (StreamUrlClassifier.isBlockedAdHost(reqUrl)) {
+                                        return WebResourceResponse(
+                                            "text/plain",
+                                            "utf-8",
+                                            200,
+                                            "OK",
+                                            mapOf("Access-Control-Allow-Origin" to "*"),
+                                            ByteArrayInputStream(ByteArray(0))
+                                        )
+                                    }
                                     val kind = StreamUrlClassifier.classifyStreamUrl(reqUrl)
                                     if (kind != StreamKind.NONE) {
                                         val reqHeaders = request?.requestHeaders.orEmpty()
@@ -288,14 +387,14 @@ fun StreamEmbedWebView(
                                                 add("Cookie: $cookie")
                                             }
                                         }.joinToString("\n")
-                                        onStreamIntercepted(
-                                            reqUrl,
-                                            CustomHeaderConfig(
-                                                referer = referer,
-                                                userAgent = ua,
-                                                extraHeadersRaw = extraLines
-                                            )
+                                        val interceptedHeaders = CustomHeaderConfig(
+                                            referer = referer,
+                                            userAgent = ua,
+                                            extraHeadersRaw = extraLines
                                         )
+                                        mainHandler.post {
+                                            onStreamIntercepted(reqUrl, interceptedHeaders)
+                                        }
                                     }
                                     return super.shouldInterceptRequest(view, request)
                                 }
@@ -331,20 +430,38 @@ fun StreamEmbedWebView(
                                     detail: RenderProcessGoneDetail?
                                 ): Boolean {
                                     Log.w("SVTVWebPlayer", "Renderer gone (didCrash=${detail?.didCrash()})")
+                                    if (webViewRefForProbe === view) {
+                                        webViewRefForProbe = null
+                                    }
                                     view?.let { v ->
                                         (v.parent as? ViewGroup)?.removeView(v)
-                                        runCatching { v.destroy() }
+                                        destroyWebViewSafely(v)
                                     }
-                                    webViewRef = null
-                                    isLoading = false
-                                    rendererCrashed = true
+                                    if (!useSoftwareLayer && autoRecoveryAttempts < 1) {
+                                        autoRecoveryAttempts++
+                                        useSoftwareLayer = true
+                                        isLoading = true
+                                        pendingAutoRecover = true
+                                    } else {
+                                        isLoading = false
+                                        rendererCrashed = true
+                                    }
                                     return true
                                 }
                             }
 
                             loadUrl(embedUrl, mapOf("Referer" to embedUrl))
-                            webViewRef = this
+                            webViewRefForProbe = this
                         }
+                    },
+                    onRelease = { view ->
+                        customViewCallback?.onCustomViewHidden()
+                        customViewCallback = null
+                        customFullscreenView = null
+                        if (webViewRefForProbe === view) {
+                            webViewRefForProbe = null
+                        }
+                        destroyWebViewSafely(view)
                     },
                     modifier = Modifier
                         .fillMaxSize()

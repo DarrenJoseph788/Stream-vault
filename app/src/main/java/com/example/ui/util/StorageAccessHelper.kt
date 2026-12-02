@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.DocumentsContract
 import androidx.core.content.ContextCompat
+import androidx.documentfile.provider.DocumentFile
 import java.io.File
 import java.io.FileInputStream
 
@@ -21,6 +22,7 @@ data class LocalFolderVideo(
 object StorageAccessHelper {
 
     const val LEGACY_PUBLIC_MOVIES = "legacy_public_movies"
+    const val SVTV_SUBFOLDER = "SVTV"
     private val VIDEO_EXTENSIONS = setOf("mp4", "mkv", "webm", "mov", "m4v")
 
     fun isLegacyStoragePermissionRequired(): Boolean =
@@ -79,7 +81,7 @@ object StorageAccessHelper {
 
     fun formatGrantedFolderName(savedUri: String): String {
         if (savedUri.isBlank()) return "Not Granted"
-        if (savedUri == LEGACY_PUBLIC_MOVIES) return "Movies/SVTV"
+        if (savedUri == LEGACY_PUBLIC_MOVIES) return "Movies/$SVTV_SUBFOLDER"
         val decoded = Uri.decode(savedUri)
         val treePart = decoded.substringAfter("/tree/", missingDelimiterValue = decoded)
         val afterColon = treePart.substringAfter(":", missingDelimiterValue = treePart)
@@ -89,15 +91,67 @@ object StorageAccessHelper {
     fun isDefaultMoviesFolder(savedUri: String): Boolean {
         val label = formatGrantedFolderName(savedUri).trimEnd('/')
         return label.equals("Movies", ignoreCase = true) ||
-            label.equals("Movies/SVTV", ignoreCase = true)
+            label.equals("Movies/$SVTV_SUBFOLDER", ignoreCase = true)
+    }
+
+    /**
+     * Resolves (or creates) the `SVTV/` child DocumentFile inside the user-granted SAF directory.
+     * If the user already granted `.../SVTV`, writes directly into that directory without nesting.
+     */
+    fun resolveOrCreateSvtvDirectory(context: Context, savedUri: String): DocumentFile? {
+        if (!hasPersistedSafGrant(context, savedUri)) return null
+        val treeUri = runCatching { Uri.parse(savedUri) }.getOrNull() ?: return null
+        val rootDoc = DocumentFile.fromTreeUri(context, treeUri) ?: return null
+        if (!rootDoc.exists() || !rootDoc.canWrite()) return null
+
+        val folderLabel = formatGrantedFolderName(savedUri).trimEnd('/')
+        if (rootDoc.name.equals(SVTV_SUBFOLDER, ignoreCase = true) ||
+            folderLabel.equals(SVTV_SUBFOLDER, ignoreCase = true) ||
+            folderLabel.endsWith("/$SVTV_SUBFOLDER", ignoreCase = true)
+        ) {
+            return rootDoc
+        }
+
+        val existingSvtv = rootDoc.findFile(SVTV_SUBFOLDER)?.takeIf { it.isDirectory && it.exists() }
+        return existingSvtv ?: rootDoc.createDirectory(SVTV_SUBFOLDER)
+    }
+
+    /**
+     * Creates (or replaces) a `video/mp4` DocumentFile inside the granted SAF `Movies/SVTV/` folder.
+     */
+    fun createSvtvMp4Document(
+        context: Context,
+        savedUri: String,
+        fileName: String
+    ): DocumentFile? {
+        val svtvDir = resolveOrCreateSvtvDirectory(context, savedUri) ?: return null
+        svtvDir.findFile(fileName)?.let { existing ->
+            if (existing.isFile) {
+                runCatching { existing.delete() }
+            }
+        }
+        return svtvDir.createFile("video/mp4", fileName)
+    }
+
+    fun deleteDocumentIfExists(context: Context, uriString: String) {
+        if (!uriString.startsWith("content://", ignoreCase = true)) return
+        val uri = runCatching { Uri.parse(uriString) }.getOrNull() ?: return
+        val deleted = runCatching {
+            DocumentFile.fromSingleUri(context, uri)?.delete() == true
+        }.getOrDefault(false)
+        if (!deleted) {
+            runCatching { DocumentsContract.deleteDocument(context.contentResolver, uri) }
+        }
     }
 
     fun listVideosInGrantedFolder(context: Context, savedUri: String): List<LocalFolderVideo> {
         if (savedUri.isBlank()) return emptyList()
-        if (savedUri == LEGACY_PUBLIC_MOVIES || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && !savedUri.startsWith("content://")) {
+        if (savedUri == LEGACY_PUBLIC_MOVIES ||
+            (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && !savedUri.startsWith("content://"))
+        ) {
             val svtvDir = File(
                 Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES),
-                "SVTV"
+                SVTV_SUBFOLDER
             )
             return svtvDir.listFiles()
                 ?.filter { file -> file.isFile && file.extension.lowercase() in VIDEO_EXTENSIONS }
@@ -114,40 +168,33 @@ object StorageAccessHelper {
         if (!hasPersistedSafGrant(context, savedUri)) return emptyList()
 
         val treeUri = runCatching { Uri.parse(savedUri) }.getOrNull() ?: return emptyList()
-        val treeDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
-            ?: return emptyList()
-        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, treeDocId)
+        val rootDoc = DocumentFile.fromTreeUri(context, treeUri) ?: return emptyList()
 
-        val projection = arrayOf(
-            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-            DocumentsContract.Document.COLUMN_MIME_TYPE,
-            DocumentsContract.Document.COLUMN_SIZE
-        )
+        val dirsToScan = buildList {
+            add(rootDoc)
+            val svtvChild = rootDoc.findFile(SVTV_SUBFOLDER)
+            if (svtvChild != null && svtvChild.isDirectory) {
+                add(svtvChild)
+            }
+        }
 
+        val seenUris = HashSet<String>()
         val results = mutableListOf<LocalFolderVideo>()
-        runCatching {
-            context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
-                val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
-                val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
-                val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
-                val sizeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
-
-                while (cursor.moveToNext()) {
-                    val docId = if (idIdx >= 0) cursor.getString(idIdx) else continue
-                    val name = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty() else continue
-                    val mime = if (mimeIdx >= 0) cursor.getString(mimeIdx).orEmpty() else ""
-                    val size = if (sizeIdx >= 0) cursor.getLong(sizeIdx).coerceAtLeast(0L) else 0L
-
+        for (dir in dirsToScan) {
+            runCatching {
+                dir.listFiles().forEach { doc ->
+                    if (!doc.isFile) return@forEach
+                    val name = doc.name.orEmpty()
+                    val mime = doc.type.orEmpty()
                     val ext = name.substringAfterLast('.', "").lowercase()
                     val isVideo = mime.startsWith("video/") || ext in VIDEO_EXTENSIONS
-                    if (isVideo && mime != DocumentsContract.Document.MIME_TYPE_DIR) {
-                        val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                    val uriStr = doc.uri.toString()
+                    if (isVideo && seenUris.add(uriStr)) {
                         results.add(
                             LocalFolderVideo(
-                                uri = docUri.toString(),
+                                uri = uriStr,
                                 name = name,
-                                sizeBytes = size
+                                sizeBytes = doc.length().coerceAtLeast(0L)
                             )
                         )
                     }
@@ -164,36 +211,34 @@ object StorageAccessHelper {
         sourceFilePath: String,
         fileName: String
     ): Uri? {
-        if (!hasPersistedSafGrant(context, savedUri) || isDefaultMoviesFolder(savedUri)) {
+        if (!hasPersistedSafGrant(context, savedUri)) {
             return null
         }
-        val treeUri = runCatching { Uri.parse(savedUri) }.getOrNull() ?: return null
-        val treeDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
-            ?: return null
-        val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocId)
-
+        val targetDoc = createSvtvMp4Document(context, savedUri, fileName) ?: return null
         return runCatching {
-            val createdUri = DocumentsContract.createDocument(
-                context.contentResolver,
-                parentDocUri,
-                "video/mp4",
-                fileName
-            ) ?: return null
-
             val inputStream = when {
                 sourceUriString.startsWith("content://") ->
                     context.contentResolver.openInputStream(Uri.parse(sourceUriString))
                 sourceFilePath.isNotBlank() && File(sourceFilePath).exists() ->
                     FileInputStream(File(sourceFilePath))
                 else -> null
-            } ?: return null
+            } ?: run {
+                runCatching { targetDoc.delete() }
+                return null
+            }
 
             inputStream.use { input ->
-                context.contentResolver.openOutputStream(createdUri)?.use { output ->
+                context.contentResolver.openOutputStream(targetDoc.uri)?.use { output ->
                     input.copyTo(output)
+                } ?: run {
+                    runCatching { targetDoc.delete() }
+                    return null
                 }
             }
-            createdUri
-        }.getOrNull()
+            targetDoc.uri
+        }.getOrElse {
+            runCatching { targetDoc.delete() }
+            null
+        }
     }
 }

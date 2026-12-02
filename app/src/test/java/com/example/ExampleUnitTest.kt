@@ -1,9 +1,13 @@
 package com.example
 
-import android.app.DownloadManager
 import com.example.data.model.CustomHeaderConfig
 import com.example.data.model.DownloadQuality
+import com.example.data.model.SampleStreamCatalog
 import com.example.data.model.StreamServer
+import com.example.data.remote.ArchiveIdentifierMapper
+import com.example.data.remote.ArchiveMetadataFile
+import com.example.data.remote.ArchiveMetadataResponse
+import com.example.data.remote.DirectMediaResolver
 import com.example.data.remote.MediaStreamResolver
 import com.example.data.remote.StreamKind
 import com.example.data.remote.StreamResolutionResult
@@ -121,17 +125,22 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun formatDownloadManagerReason_surfacesSpecificColumnReason() {
-        val msg403 = DownloadRepository.formatDownloadManagerReason(403)
+    fun formatHttpFailureReason_andSampleMp4_matchRequirements() {
+        assertEquals(
+            "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4",
+            SampleStreamCatalog.DEFAULT_SAMPLE_MP4
+        )
+
+        val msg403 = DownloadRepository.formatHttpFailureReason(403)
         assertFalse(msg403.contains("check URL"))
         assertTrue(msg403.contains("403"))
 
-        val msg404 = DownloadRepository.formatDownloadManagerReason(404)
+        val msg404 = DownloadRepository.formatHttpFailureReason(404)
         assertTrue(msg404.contains("404"))
         assertFalse(msg404.contains("403"))
 
-        val msgSpace = DownloadRepository.formatDownloadManagerReason(DownloadManager.ERROR_INSUFFICIENT_SPACE)
-        assertTrue(msgSpace.contains(DownloadManager.ERROR_INSUFFICIENT_SPACE.toString()))
+        val msg500 = DownloadRepository.formatHttpFailureReason(502)
+        assertTrue(msg500.contains("502"))
     }
 
     @Test
@@ -169,5 +178,31 @@ class ExampleUnitTest {
         """.trimIndent()
         assertEquals("1.3.1", AppUpdateChecker.extractLatestVersionFromHtml(sampleHtml))
         assertNull(AppUpdateChecker.extractLatestVersionFromHtml("<div class=\"tgme_widget_message_text\">Welcome to SVTV Movies!</div>"))
+    }
+
+    @Test
+    fun archiveResolver_filtersZeroSizeAndBuildsPrimaryAndServerFallbackUrls() {
+        val metadata = ArchiveMetadataResponse(
+            server = "ia800201.us.archive.org",
+            dir = "/17/items/night_living_dead",
+            files = listOf(
+                ArchiveMetadataFile(name = "empty.mp4", format = "MPEG4", size = "0"),
+                ArchiveMetadataFile(name = "poster.jpg", format = "JPEG", size = "50000"),
+                ArchiveMetadataFile(name = "clip (1968).webm", format = "WebM", size = "12000000"),
+                ArchiveMetadataFile(name = "sub/Feature Film (1968).mp4", format = "MPEG4", size = 350000000L)
+            )
+        )
+        val urls = DirectMediaResolver.selectBestArchiveMediaUrls("Night_1968", metadata)
+        assertEquals(
+            listOf(
+                "https://archive.org/download/Night_1968/sub/Feature%20Film%20%281968%29.mp4",
+                "https://ia800201.us.archive.org/17/items/night_living_dead/sub/Feature%20Film%20%281968%29.mp4",
+                "https://archive.org/download/Night_1968/clip%20%281968%29.webm",
+                "https://ia800201.us.archive.org/17/items/night_living_dead/clip%20%281968%29.webm"
+            ),
+            urls
+        )
+        assertEquals("Night_of_the_Living_Dead_1968", ArchiveIdentifierMapper.findIdentifier(10331, "movie", "Night of the Living Dead"))
+        assertNull(ArchiveIdentifierMapper.findIdentifier(999999, "movie", "Clayface"))
     }
 }

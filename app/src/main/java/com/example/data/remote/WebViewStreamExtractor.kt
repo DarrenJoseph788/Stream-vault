@@ -1,26 +1,13 @@
 package com.example.data.remote
 
-import android.annotation.SuppressLint
 import android.content.Context
 import android.net.Uri
-import android.os.Build
-import android.os.Handler
-import android.os.Looper
 import android.util.Log
-import android.webkit.CookieManager
-import android.webkit.PermissionRequest
-import android.webkit.RenderProcessGoneDetail
-import android.webkit.WebChromeClient
-import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import com.example.data.model.CustomHeaderConfig
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Request
+import java.util.concurrent.TimeUnit
 
 enum class StreamKind {
     DIRECT_VIDEO,
@@ -50,7 +37,20 @@ object StreamUrlClassifier {
         "mc.yandex.ru",
         "cloudflareinsights.com",
         "juicyads",
-        "chaturbate"
+        "chaturbate",
+        "acscdn.com",
+        "alwingulla.com",
+        "onclkds.com",
+        "onclickalgo",
+        "popcash",
+        "hilltopads",
+        "clickadu",
+        "monetag",
+        "pubfuture",
+        "adnxs.com",
+        "taboola.com",
+        "outbrain.com",
+        "mgid.com"
     )
 
     private val NON_STREAM_EXTENSIONS = listOf(
@@ -59,6 +59,14 @@ object StreamUrlClassifier {
         ".woff", ".woff2", ".css", ".js", ".html", ".htm", ".json"
     )
 
+    fun isBlockedAdHost(rawUrl: String?): Boolean {
+        val url = rawUrl.orEmpty().trim()
+        if (url.isEmpty()) return false
+        val lower = url.lowercase()
+        val host = runCatching { Uri.parse(url).host.orEmpty().lowercase() }.getOrDefault("")
+        return AD_OR_ANALYTICS_HOSTS.any { bad -> host.contains(bad) || lower.contains(bad) }
+    }
+
     fun classifyStreamUrl(rawUrl: String?): StreamKind {
         val url = rawUrl.orEmpty().trim()
         if (!url.startsWith("https://", ignoreCase = true) &&
@@ -66,12 +74,11 @@ object StreamUrlClassifier {
         ) {
             return StreamKind.NONE
         }
-        val lower = url.lowercase()
-        val host = runCatching { Uri.parse(url).host.orEmpty().lowercase() }.getOrDefault("")
-        if (AD_OR_ANALYTICS_HOSTS.any { bad -> host.contains(bad) || lower.contains(bad) }) {
+        if (isBlockedAdHost(url)) {
             return StreamKind.NONE
         }
 
+        val lower = url.lowercase()
         val pathNoQuery = lower.substringBefore('?').substringBefore('#')
         if (NON_STREAM_EXTENSIONS.any { ext -> pathNoQuery.endsWith(ext) }) {
             return StreamKind.NONE
@@ -99,200 +106,116 @@ object StreamUrlClassifier {
     }
 }
 
-class WebViewStreamExtractor(private val context: Context) {
+/**
+ * Pure OkHttp background stream resolver for embed URLs.
+ * Never creates offscreen/detached WebView instances, avoiding Chromium renderer process crashes.
+ */
+class WebViewStreamExtractor(@Suppress("UNUSED_PARAMETER") context: Context) {
 
-    @SuppressLint("SetJavaScriptEnabled")
+    private val probeClient = TmdbClient.downloadOkHttp.newBuilder()
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .build()
+
     suspend fun extractStreamFromEmbed(
         embedUrl: String,
         refererOrigin: String,
-        timeoutMs: Long = 14_000L
+        @Suppress("UNUSED_PARAMETER") timeoutMs: Long = 10_000L
+    ): ExtractedStreamCandidate? = withContext(Dispatchers.IO) {
+        val initialReferer = refererOrigin.ifBlank { embedUrl }
+        val directCandidate = inspectEndpoint(embedUrl, initialReferer, depth = 0)
+        if (directCandidate != null) {
+            Log.i(TAG, "Resolved stream via OkHttp (${directCandidate.kind}): ${directCandidate.streamUrl}")
+        }
+        directCandidate
+    }
+
+    private fun inspectEndpoint(
+        targetUrl: String,
+        referer: String,
+        depth: Int
     ): ExtractedStreamCandidate? {
-        val resultDeferred = CompletableDeferred<ExtractedStreamCandidate?>()
-        val mainHandler = Handler(Looper.getMainLooper())
-        var webView: WebView? = null
+        if (depth > 1 || !targetUrl.startsWith("https://", ignoreCase = true)) {
+            return null
+        }
 
-        val timeoutRunnable = Runnable {
-            if (!resultDeferred.isCompleted) {
-                resultDeferred.complete(null)
+        val headers = CustomHeaderConfig(
+            referer = referer,
+            userAgent = CustomHeaderConfig.MOBILE_CHROME_UA
+        )
+
+        return runCatching {
+            val request = Request.Builder()
+                .url(targetUrl)
+                .header("User-Agent", CustomHeaderConfig.MOBILE_CHROME_UA)
+                .header("Referer", referer)
+                .header("Accept", "text/html,application/xhtml+xml,application/json,*/*")
+                .get()
+                .build()
+
+            probeClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use null
+
+                val finalUrl = response.request.url.toString()
+                val contentType = response.header("Content-Type")
+                val finalUrlKind = StreamUrlClassifier.classifyStreamUrl(finalUrl)
+                if (finalUrlKind != StreamKind.NONE &&
+                    MediaStreamResolver.isMediaContentType(contentType, finalUrl)
+                ) {
+                    return@use ExtractedStreamCandidate(
+                        streamUrl = finalUrl,
+                        kind = finalUrlKind,
+                        headers = headers
+                    )
+                }
+
+                val body = response.body ?: return@use null
+                val rawText = body.charStream().use { reader ->
+                    val buffer = CharArray(MAX_SCAN_CHARS)
+                    val read = reader.read(buffer)
+                    if (read > 0) String(buffer, 0, read) else ""
+                }
+                if (rawText.isBlank()) return@use null
+
+                val unescaped = rawText.replace("\\/", "/")
+                val match = MEDIA_URL_REGEX.findAll(unescaped)
+                    .map { it.value.trimEnd('"', '\'', '\\', ')', ',', ';') }
+                    .firstOrNull { candidate ->
+                        StreamUrlClassifier.classifyStreamUrl(candidate) != StreamKind.NONE &&
+                            MediaStreamResolver.isValidDirectMediaUrl(candidate)
+                    }
+
+                if (match != null) {
+                    val kind = StreamUrlClassifier.classifyStreamUrl(match)
+                    return@use ExtractedStreamCandidate(
+                        streamUrl = match,
+                        kind = kind,
+                        headers = headers
+                    )
+                }
+
+                if (depth == 0) {
+                    val iframeUrl = IFRAME_SRC_REGEX.find(unescaped)?.groupValues?.getOrNull(1)?.trim()
+                    if (!iframeUrl.isNullOrBlank() &&
+                        iframeUrl.startsWith("https://", ignoreCase = true) &&
+                        !StreamUrlClassifier.isBlockedAdHost(iframeUrl)
+                    ) {
+                        return@use inspectEndpoint(iframeUrl, referer = finalUrl, depth = 1)
+                    }
+                }
+                null
             }
-        }
-
-        withContext(Dispatchers.Main) {
-            try {
-                val created = WebView(context.applicationContext).apply {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
-                    }
-                    settings.javaScriptEnabled = true
-                    settings.domStorageEnabled = true
-                    settings.databaseEnabled = true
-                    settings.mediaPlaybackRequiresUserGesture = false
-                    settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                    settings.userAgentString = CustomHeaderConfig.MOBILE_CHROME_UA
-                    settings.setSupportMultipleWindows(false)
-                    settings.javaScriptCanOpenWindowsAutomatically = false
-                }
-                webView = created
-
-                CookieManager.getInstance().setAcceptCookie(true)
-                CookieManager.getInstance().setAcceptThirdPartyCookies(created, true)
-
-                val initialReferer = refererOrigin.ifBlank { embedUrl }
-
-                created.webChromeClient = object : WebChromeClient() {
-                    override fun onPermissionRequest(request: PermissionRequest?) {
-                        // Deny protected-media / DRM factory requests in background extraction
-                        request?.deny()
-                    }
-                }
-
-                created.webViewClient = object : WebViewClient() {
-                    override fun shouldInterceptRequest(
-                        view: WebView?,
-                        request: WebResourceRequest?
-                    ): WebResourceResponse? {
-                        val reqUrl = request?.url?.toString().orEmpty()
-                        val kind = StreamUrlClassifier.classifyStreamUrl(reqUrl)
-                        if (kind != StreamKind.NONE && !resultDeferred.isCompleted) {
-                            val reqHeaders = request?.requestHeaders.orEmpty()
-                            val capturedReferer = reqHeaders["Referer"]
-                                ?: reqHeaders["referer"]
-                                ?: initialReferer
-                            val capturedUa = reqHeaders["User-Agent"]
-                                ?: reqHeaders["user-agent"]
-                                ?: CustomHeaderConfig.MOBILE_CHROME_UA
-                            val cookieHeader = runCatching {
-                                CookieManager.getInstance().getCookie(reqUrl)
-                                    ?: CookieManager.getInstance().getCookie(embedUrl)
-                            }.getOrNull().orEmpty()
-
-                            val extraLines = buildList {
-                                val origin = reqHeaders["Origin"] ?: reqHeaders["origin"]
-                                if (!origin.isNullOrBlank()) {
-                                    add("Origin: $origin")
-                                } else {
-                                    val refUri = runCatching { Uri.parse(capturedReferer) }.getOrNull()
-                                    if (refUri != null && !refUri.scheme.isNullOrBlank() && !refUri.host.isNullOrBlank()) {
-                                        add("Origin: ${refUri.scheme}://${refUri.host}")
-                                    }
-                                }
-                                if (cookieHeader.isNotBlank()) {
-                                    add("Cookie: $cookieHeader")
-                                }
-                            }.joinToString("\n")
-
-                            Log.i(TAG, "Intercepted stream ($kind): $reqUrl")
-                            resultDeferred.complete(
-                                ExtractedStreamCandidate(
-                                    streamUrl = reqUrl,
-                                    kind = kind,
-                                    headers = CustomHeaderConfig(
-                                        referer = capturedReferer,
-                                        userAgent = capturedUa,
-                                        extraHeadersRaw = extraLines
-                                    )
-                                )
-                            )
-                        }
-                        return super.shouldInterceptRequest(view, request)
-                    }
-
-                    override fun shouldOverrideUrlLoading(
-                        view: WebView?,
-                        request: WebResourceRequest?
-                    ): Boolean {
-                        val nextUrl = request?.url?.toString().orEmpty()
-                        val host = runCatching { Uri.parse(nextUrl).host.orEmpty().lowercase() }.getOrDefault("")
-                        val embedHost = runCatching { Uri.parse(embedUrl).host.orEmpty().lowercase() }.getOrDefault("")
-                        // Block popups/redirects to unrelated ad domains
-                        return host.isNotEmpty() &&
-                            embedHost.isNotEmpty() &&
-                            !host.endsWith(embedHost) &&
-                            !host.contains("vidlink") &&
-                            !host.contains("vidsrc") &&
-                            !host.contains("embed")
-                    }
-
-                    override fun onPageFinished(view: WebView?, url: String?) {
-                        super.onPageFinished(view, url)
-                        // Nudge HTML5 players that wait for a click/tap to request the stream manifest
-                        view?.evaluateJavascript(
-                            """
-                            (function() {
-                              try {
-                                var btn = document.querySelector('button, .play, [aria-label*="Play" i], .vjs-big-play-button');
-                                if (btn) btn.click();
-                                var vids = document.querySelectorAll('video');
-                                for (var i = 0; i < vids.length; i++) {
-                                  if (vids[i].src && vids[i].src.indexOf('http') === 0) {
-                                    return vids[i].src;
-                                  }
-                                  vids[i].muted = true;
-                                  vids[i].play().catch(function(){});
-                                }
-                              } catch (e) {}
-                              return "";
-                            })();
-                            """.trimIndent()
-                        ) { jsResult ->
-                            val cleaned = jsResult?.trim('"').orEmpty()
-                            val kind = StreamUrlClassifier.classifyStreamUrl(cleaned)
-                            if (kind != StreamKind.NONE && !resultDeferred.isCompleted) {
-                                resultDeferred.complete(
-                                    ExtractedStreamCandidate(
-                                        streamUrl = cleaned,
-                                        kind = kind,
-                                        headers = CustomHeaderConfig(
-                                            referer = initialReferer,
-                                            userAgent = CustomHeaderConfig.MOBILE_CHROME_UA
-                                        )
-                                    )
-                                )
-                            }
-                        }
-                    }
-
-                    override fun onRenderProcessGone(
-                        view: WebView?,
-                        detail: RenderProcessGoneDetail?
-                    ): Boolean {
-                        Log.w(TAG, "Background extractor WebView renderer terminated (didCrash=${detail?.didCrash()})")
-                        if (!resultDeferred.isCompleted) {
-                            resultDeferred.complete(null)
-                        }
-                        return true
-                    }
-                }
-
-                mainHandler.postDelayed(timeoutRunnable, timeoutMs)
-                created.loadUrl(embedUrl, mapOf("Referer" to initialReferer))
-            } catch (e: Exception) {
-                Log.w(TAG, "Failed to initialize WebViewStreamExtractor", e)
-                if (!resultDeferred.isCompleted) {
-                    resultDeferred.complete(null)
-                }
-            }
-        }
-
-        val extracted = withTimeoutOrNull(timeoutMs + 500L) {
-            resultDeferred.await()
-        }
-
-        withContext(Dispatchers.Main) {
-            mainHandler.removeCallbacks(timeoutRunnable)
-            webView?.apply {
-                stopLoading()
-                webChromeClient = null
-                loadUrl("about:blank")
-                destroy()
-            }
-            webView = null
-        }
-
-        return extracted
+        }.getOrNull()
     }
 
     companion object {
         private const val TAG = "SVTVStreamExtractor"
+        private const val MAX_SCAN_CHARS = 512 * 1024
+        private val MEDIA_URL_REGEX =
+            Regex("""https://[^\s"'<>\\]+?\.(?:mp4|m3u8)(?:\?[^\s"'<>\\]*)?""", RegexOption.IGNORE_CASE)
+        private val IFRAME_SRC_REGEX =
+            Regex("""<iframe[^>]+src=["'](https://[^"']+)["']""", RegexOption.IGNORE_CASE)
     }
 }

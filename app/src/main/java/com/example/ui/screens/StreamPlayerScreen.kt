@@ -3,10 +3,16 @@ package com.example.ui.screens
 import android.content.pm.ActivityInfo
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -24,6 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -31,14 +38,18 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -74,6 +85,10 @@ fun StreamPlayerScreen(
     val activity = LocalActivity.current
     var activeServer by remember(initialServer) { mutableStateOf(initialServer) }
     var reloadToken by remember { mutableIntStateOf(0) }
+    var isPlayerLoadingOrError by remember { mutableStateOf(true) }
+    var isVideoPlaying by remember { mutableStateOf(false) }
+    var showControlsOverlay by remember { mutableStateOf(true) }
+    var interactionTick by remember { mutableIntStateOf(0) }
 
     val embedUrl = remember(activeServer, mediaType, tmdbId, season, episode) {
         activeServer.buildEmbedUrl(
@@ -111,28 +126,83 @@ fun StreamPlayerScreen(
         }
     }
 
-    Box(
+    LaunchedEffect(isPlayerLoadingOrError, isVideoPlaying, interactionTick, showControlsOverlay) {
+        if (isPlayerLoadingOrError || !isVideoPlaying) {
+            showControlsOverlay = true
+        } else if (showControlsOverlay) {
+            delay(3500L)
+            showControlsOverlay = false
+        }
+    }
+
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(Color.Black)
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        if (event.changes.any { it.pressed }) {
+                            showControlsOverlay = true
+                            interactionTick++
+                        }
+                    }
+                }
+            }
             .testTag("landscape_player_screen")
     ) {
-        StreamEmbedWebView(
-            embedUrl = embedUrl,
-            reloadToken = reloadToken,
-            onStreamIntercepted = { streamUrl, headers ->
-                onStreamIntercepted(activeServer, streamUrl, headers)
-            },
-            modifier = Modifier.fillMaxSize()
-        )
+        val isLandscapeBounds = maxWidth >= maxHeight
+        var orientationSettled by remember { mutableStateOf(isLandscapeBounds) }
 
-        Surface(
-            color = AppleModalSurface.copy(alpha = 0.78f),
+        LaunchedEffect(isLandscapeBounds) {
+            if (isLandscapeBounds) {
+                orientationSettled = true
+            } else {
+                delay(280L)
+                orientationSettled = true
+            }
+        }
+
+        if (orientationSettled) {
+            StreamEmbedWebView(
+                embedUrl = embedUrl,
+                reloadToken = reloadToken,
+                onStreamIntercepted = { streamUrl, headers ->
+                    isVideoPlaying = true
+                    onStreamIntercepted(activeServer, streamUrl, headers)
+                },
+                onLoadingChanged = { loadingOrErr ->
+                    isPlayerLoadingOrError = loadingOrErr
+                },
+                onPlaybackStateChanged = { playing ->
+                    isVideoPlaying = playing
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator(color = ApplePureWhite, strokeWidth = 2.5.dp)
+            }
+        }
+
+        AnimatedVisibility(
+            visible = showControlsOverlay,
+            enter = fadeIn() + slideInVertically { -it },
+            exit = fadeOut() + slideOutVertically { -it },
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
-                .displayCutoutPadding()
         ) {
+            Surface(
+                color = AppleModalSurface.copy(alpha = 0.78f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .displayCutoutPadding()
+            ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -252,6 +322,7 @@ fun StreamPlayerScreen(
                         }
                     }
                 }
+            }
             }
         }
     }

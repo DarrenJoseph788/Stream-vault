@@ -2,6 +2,7 @@ package com.example.ui
 
 import android.Manifest
 import android.net.Uri
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -186,8 +187,14 @@ fun StreamVaultApp(appContainer: AppContainer) {
         }
     }
 
+    val activity = LocalActivity.current
     val adMobSettings by adMobViewModel.settings.collectAsStateWithLifecycle()
+    val isAdSdkInitialized by adMobViewModel.isSdkInitialized.collectAsStateWithLifecycle()
     val bannerState by adMobViewModel.bannerState.collectAsStateWithLifecycle()
+
+    LaunchedEffect(adMobSettings.effectiveInterstitialUnitId) {
+        adMobViewModel.initializeAds()
+    }
 
     val watchlistKeys = remember(watchlist) { watchlist.map { it.uniqueKey }.toSet() }
     val activeDownloadCount = remember(downloads) {
@@ -209,31 +216,49 @@ fun StreamVaultApp(appContainer: AppContainer) {
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
 
+    fun playOfflineWithAd(item: OfflinePlayItem) {
+        adMobViewModel.runWithInterstitial(activity) {
+            activeOfflinePlayback = item
+        }
+    }
+
     fun startBackgroundDownload(target: DownloadTarget) {
         val existing = downloads.firstOrNull { it.id == target.downloadId }
         if (existing?.downloadStatus == DownloadStatus.COMPLETED) {
-            activeOfflinePlayback = OfflinePlayItem(
-                title = existing.title,
-                subtitle = existing.displaySubtitle,
-                fileUri = existing.fileUri
+            playOfflineWithAd(
+                OfflinePlayItem(
+                    title = existing.title,
+                    subtitle = existing.displaySubtitle,
+                    fileUri = existing.fileUri
+                )
             )
             return
         }
-        downloadsViewModel.triggerBackgroundDownload(
-            tmdbId = target.tmdbId,
-            mediaType = target.mediaType,
-            title = target.title,
-            releaseYear = target.releaseYear,
-            posterPath = target.posterPath,
-            backdropPath = target.backdropPath,
-            season = target.season,
-            episode = target.episode,
-            episodeTitle = target.episodeTitle,
-            quality = DownloadQuality.HD_720,
-            directMp4Url = target.initialStreamUrl
-        ) { feedback ->
+        if (existing?.downloadStatus == DownloadStatus.DOWNLOADING ||
+            existing?.downloadStatus == DownloadStatus.QUEUED
+        ) {
             coroutineScope.launch {
-                snackbarHostState.showSnackbar(feedback)
+                snackbarHostState.showSnackbar("${target.title} is already downloading")
+            }
+            return
+        }
+        adMobViewModel.runWithInterstitial(activity) {
+            downloadsViewModel.triggerBackgroundDownload(
+                tmdbId = target.tmdbId,
+                mediaType = target.mediaType,
+                title = target.title,
+                releaseYear = target.releaseYear,
+                posterPath = target.posterPath,
+                backdropPath = target.backdropPath,
+                season = target.season,
+                episode = target.episode,
+                episodeTitle = target.episodeTitle,
+                quality = DownloadQuality.HD_720,
+                directMp4Url = target.initialStreamUrl
+            ) { feedback ->
+                coroutineScope.launch {
+                    snackbarHostState.showSnackbar(feedback)
+                }
             }
         }
     }
@@ -302,6 +327,24 @@ fun StreamVaultApp(appContainer: AppContainer) {
         navController.navigate("player/$mediaType/$tmdbId?season=$season&episode=$episode&title=$encodedTitle")
     }
 
+    fun playOnlineWithAd(
+        mediaType: String,
+        tmdbId: Int,
+        season: Int = 1,
+        episode: Int = 1,
+        title: String = ""
+    ) {
+        adMobViewModel.runWithInterstitial(activity) {
+            navigateToPlayer(
+                mediaType = mediaType,
+                tmdbId = tmdbId,
+                season = season,
+                episode = episode,
+                title = title
+            )
+        }
+    }
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
@@ -336,6 +379,7 @@ fun StreamVaultApp(appContainer: AppContainer) {
                         AdMobBannerBar(
                             adUnitId = adMobSettings.effectiveBannerUnitId,
                             visibilityState = bannerState,
+                            isSdkInitialized = isAdSdkInitialized,
                             onAdLoaded = adMobViewModel::onBannerLoaded,
                             onAdFailed = adMobViewModel::onBannerFailed
                         )
@@ -348,6 +392,7 @@ fun StreamVaultApp(appContainer: AppContainer) {
                         AdMobBannerBar(
                             adUnitId = adMobSettings.effectiveBannerUnitId,
                             visibilityState = bannerState,
+                            isSdkInitialized = isAdSdkInitialized,
                             onAdLoaded = adMobViewModel::onBannerLoaded,
                             onAdFailed = adMobViewModel::onBannerFailed
                         )
@@ -384,7 +429,7 @@ fun StreamVaultApp(appContainer: AppContainer) {
                                 navigateToDetail(item.resolvedMediaType(), item.id)
                             },
                             onWatchNow = { item ->
-                                navigateToPlayer(
+                                playOnlineWithAd(
                                     mediaType = item.resolvedMediaType(),
                                     tmdbId = item.id,
                                     title = item.displayTitle
@@ -456,17 +501,21 @@ fun StreamVaultApp(appContainer: AppContainer) {
                             onRequestStorageAccess = ::requestPhoneStorageAccess,
                             onRefreshFolderVideos = { downloadsViewModel.refreshLocalFolderVideos(context) },
                             onPlayLocalVideo = { video ->
-                                activeOfflinePlayback = OfflinePlayItem(
-                                    title = video.name,
-                                    subtitle = "Phone Storage · $grantedFolderLabel",
-                                    fileUri = video.uri
+                                playOfflineWithAd(
+                                    OfflinePlayItem(
+                                        title = video.name,
+                                        subtitle = "Phone Storage · $grantedFolderLabel",
+                                        fileUri = video.uri
+                                    )
                                 )
                             },
                             onPlayOffline = { entity ->
-                                activeOfflinePlayback = OfflinePlayItem(
-                                    title = entity.title,
-                                    subtitle = entity.displaySubtitle,
-                                    fileUri = entity.fileUri
+                                playOfflineWithAd(
+                                    OfflinePlayItem(
+                                        title = entity.title,
+                                        subtitle = entity.displaySubtitle,
+                                        fileUri = entity.fileUri
+                                    )
                                 )
                             },
                             onPause = downloadsViewModel::pauseDownload,
@@ -531,7 +580,7 @@ fun StreamVaultApp(appContainer: AppContainer) {
                             onOpenSettings = { showSettingsDialog = true },
                             onSelectServer = detailViewModel::selectServer,
                             onWatchNow = { detail, season, episode ->
-                                navigateToPlayer(
+                                playOnlineWithAd(
                                     mediaType = mediaType,
                                     tmdbId = detail.id,
                                     season = season,
@@ -552,10 +601,12 @@ fun StreamVaultApp(appContainer: AppContainer) {
                             onRequestDownload = ::startBackgroundDownload,
                             onRetryDownload = downloadsViewModel::retryDownload,
                             onPlayOffline = { entity ->
-                                activeOfflinePlayback = OfflinePlayItem(
-                                    title = entity.title,
-                                    subtitle = entity.displaySubtitle,
-                                    fileUri = entity.fileUri
+                                playOfflineWithAd(
+                                    OfflinePlayItem(
+                                        title = entity.title,
+                                        subtitle = entity.displaySubtitle,
+                                        fileUri = entity.fileUri
+                                    )
                                 )
                             },
                             onNavigateToSimilar = { item ->

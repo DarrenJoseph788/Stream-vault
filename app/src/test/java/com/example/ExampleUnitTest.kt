@@ -1,6 +1,9 @@
 package com.example
 
+import com.example.data.ads.AdMobController
 import com.example.data.local.JellyfinConfig
+import com.example.data.model.AdMobSettings
+import com.example.data.model.AdMobTestIds
 import com.example.data.model.CustomHeaderConfig
 import com.example.data.model.DownloadQuality
 import com.example.data.model.SampleStreamCatalog
@@ -246,5 +249,25 @@ class ExampleUnitTest {
             "Offline download unavailable for this title",
             DownloadOutcome.Unavailable().reason
         )
+    }
+
+    @Test
+    fun adMobPolicy_cooldownAndTestIdResolution_workAsExpected() {
+        assertFalse(AdMobController.isWithinInterstitialCooldown(0L, 1_000L))
+        assertTrue(AdMobController.isWithinInterstitialCooldown(10_000L, 15_000L))
+        assertFalse(AdMobController.isWithinInterstitialCooldown(10_000L, 20_000L))
+        assertFalse(AdMobController.isWithinInterstitialCooldown(10_000L, 25_000L))
+
+        val testSettings = AdMobSettings(
+            testMode = true,
+            bannerAdUnitId = "ca-app-pub-111/222",
+            interstitialAdUnitId = "ca-app-pub-111/333"
+        )
+        assertEquals(AdMobTestIds.TEST_BANNER_UNIT_ID, testSettings.effectiveBannerUnitId)
+        assertEquals(AdMobTestIds.TEST_INTERSTITIAL_UNIT_ID, testSettings.effectiveInterstitialUnitId)
+
+        val liveSettings = testSettings.copy(testMode = false)
+        assertEquals("ca-app-pub-111/222", liveSettings.effectiveBannerUnitId)
+        assertEquals("ca-app-pub-111/333", liveSettings.effectiveInterstitialUnitId)
     }
 }

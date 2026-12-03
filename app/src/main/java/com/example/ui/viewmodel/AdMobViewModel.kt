@@ -67,16 +67,31 @@ class AdMobViewModel(
         updateSettings(settings.value.copy(bannerPosition = position))
     }
 
+    fun initializeAds() {
+        adMobController.initializeAds(
+            position = settings.value.bannerPosition,
+            interstitialAdUnitId = settings.value.effectiveInterstitialUnitId
+        )
+    }
+
     fun loadInterstitial() {
         adMobController.loadInterstitial(settings.value.effectiveInterstitialUnitId)
     }
 
     fun showInterstitial(activity: Activity?) {
-        adMobController.showInterstitial(activity)
+        adMobController.showInterstitial(activity, settings.value.effectiveInterstitialUnitId)
     }
 
     fun loadAndShowInterstitial(activity: Activity?) {
         adMobController.loadAndShowInterstitial(activity, settings.value.effectiveInterstitialUnitId)
+    }
+
+    fun runWithInterstitial(activity: Activity?, onProceed: () -> Unit) {
+        adMobController.runWithInterstitial(
+            activity = activity,
+            adUnitId = settings.value.effectiveInterstitialUnitId,
+            onProceed = onProceed
+        )
     }
 
     fun clearLogs() {

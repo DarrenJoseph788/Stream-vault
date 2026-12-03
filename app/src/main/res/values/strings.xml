@@ -28,7 +28,7 @@
     <string name="terms_section_downloads_title">4. Offline Downloads &amp; Personal Use</string>
     <string name="terms_section_downloads_body">Offline downloads saved to your device storage (Movies/SVTV/) are strictly for personal, non-commercial playback where permitted by applicable copyright laws and media hosts.</string>
     <string name="terms_section_privacy_title">5. Privacy &amp; Local Data</string>
-    <string name="terms_section_privacy_body">Your watchlist, download queue, and app preferences are stored locally on your device. Visiting external links such as third-party video embeds or our Telegram support channel (https://t.me/svtvmovies) is governed by the privacy policy and terms of those external services.</string>
+    <string name="terms_section_privacy_body">Your watchlist, download queue, and app preferences are stored locally on your device. SVTV displays advertisements served by Google AdMob, which may use device advertising identifiers in accordance with Google\'s Privacy Policy. Visiting external links such as third-party video embeds or our Telegram support channel (https://t.me/svtvmovies) is governed by the privacy policy and terms of those external services.</string>
     <string name="terms_section_contact_title">6. Updates &amp; Contact</string>
     <string name="terms_section_contact_body">We may update SVTV and these Terms of Use from time to time. For support, feedback, or inquiries, please contact us via our official Telegram channel at https://t.me/svtvmovies.</string>
 </resources>

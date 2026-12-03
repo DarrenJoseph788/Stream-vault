@@ -54,6 +54,39 @@ data class TmdbConnectionConfig(
     }
 }
 
+data class JellyfinConfig(
+    val serverUrl: String = "",
+    val apiKey: String = ""
+) {
+    val isConfigured: Boolean
+        get() = normalizeServerUrl(serverUrl) != null
+
+    companion object {
+        const val SERVER_URL_PLACEHOLDER = "MY_JELLYFIN_SERVER_URL"
+        const val API_KEY_PLACEHOLDER = "MY_JELLYFIN_API_KEY"
+
+        fun normalizeServerUrl(raw: String?): String? {
+            val trimmed = raw.orEmpty().trim()
+            if (trimmed.isEmpty() || trimmed == SERVER_URL_PLACEHOLDER) return null
+            val withScheme = if (
+                trimmed.startsWith("https://", ignoreCase = true) ||
+                trimmed.startsWith("http://", ignoreCase = true)
+            ) {
+                trimmed
+            } else {
+                "https://$trimmed"
+            }
+            val parsed = withScheme.toHttpUrlOrNull() ?: return null
+            return parsed.toString().trimEnd('/')
+        }
+
+        fun normalizeApiKey(raw: String?): String {
+            val trimmed = raw.orEmpty().trim()
+            return if (trimmed.isEmpty() || trimmed == API_KEY_PLACEHOLDER) "" else trimmed
+        }
+    }
+}
+
 class SettingsDataStore(private val context: Context) {
 
     private object Keys {
@@ -66,6 +99,8 @@ class SettingsDataStore(private val context: Context) {
         val STORAGE_TREE_URI = stringPreferencesKey("storage_tree_uri")
         val STORAGE_PROMPT_DISMISSED = booleanPreferencesKey("storage_prompt_dismissed")
         val PREFERRED_SERVER = stringPreferencesKey("preferred_stream_server")
+        val JELLYFIN_SERVER_URL = stringPreferencesKey("jellyfin_server_url")
+        val JELLYFIN_API_KEY = stringPreferencesKey("jellyfin_api_key")
     }
 
     val builtInProxyUrl: String
@@ -155,6 +190,42 @@ class SettingsDataStore(private val context: Context) {
 
     val preferredServerFlow: Flow<com.example.data.model.StreamServer> = context.dataStore.data.map { prefs ->
         com.example.data.model.StreamServer.fromName(prefs[Keys.PREFERRED_SERVER])
+    }
+
+    val jellyfinConfigFlow: Flow<JellyfinConfig> = context.dataStore.data.map { prefs ->
+        val localServer = JellyfinConfig.normalizeServerUrl(prefs[Keys.JELLYFIN_SERVER_URL])
+        val envServer = JellyfinConfig.normalizeServerUrl(BuildConfig.JELLYFIN_SERVER_URL)
+        val effectiveServer = localServer ?: envServer.orEmpty()
+
+        val localKey = JellyfinConfig.normalizeApiKey(prefs[Keys.JELLYFIN_API_KEY])
+        val envKey = JellyfinConfig.normalizeApiKey(BuildConfig.JELLYFIN_API_KEY)
+        val effectiveKey = localKey.ifBlank { envKey }
+
+        JellyfinConfig(
+            serverUrl = effectiveServer,
+            apiKey = effectiveKey
+        )
+    }
+
+    suspend fun saveJellyfinConfig(serverUrl: String, apiKey: String): Boolean {
+        val normalizedUrl = JellyfinConfig.normalizeServerUrl(serverUrl) ?: return false
+        val cleanKey = JellyfinConfig.normalizeApiKey(apiKey)
+        context.dataStore.edit { prefs ->
+            prefs[Keys.JELLYFIN_SERVER_URL] = normalizedUrl
+            if (cleanKey.isNotEmpty()) {
+                prefs[Keys.JELLYFIN_API_KEY] = cleanKey
+            } else {
+                prefs.remove(Keys.JELLYFIN_API_KEY)
+            }
+        }
+        return true
+    }
+
+    suspend fun clearJellyfinConfig() {
+        context.dataStore.edit { prefs ->
+            prefs.remove(Keys.JELLYFIN_SERVER_URL)
+            prefs.remove(Keys.JELLYFIN_API_KEY)
+        }
     }
 
     suspend fun savePreferredServer(server: com.example.data.model.StreamServer) {

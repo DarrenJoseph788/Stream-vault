@@ -7,7 +7,7 @@
     <string name="api_key_label">Personal TMDB v3 API Key (Device-Only)</string>
     <string name="save_key">Save Key</string>
     <string name="clear_key">Clear Local Key</string>
-    <string name="embed_disclaimer">Playback streams are loaded via vidlink.pro and compatible third-party embed sources using TMDB IDs. Availability and resolution depend on external media hosts.</string>
+    <string name="embed_disclaimer">Playback streams are loaded via vidlink.pro using TMDB IDs. Offline downloads use Jellyfin, Internet Archive, or direct stream links when available.</string>
     <string name="download_modal_note">SVTV automatically resolves direct media streams in the background and saves offline videos directly to your Movies/SVTV/ folder.</string>
     <string name="clear_all_downloads">Clear All</string>
     <string name="settings_title_main">Settings</string>
@@ -22,7 +22,7 @@
     <string name="terms_section_acceptance_title">1. Acceptance of Terms</string>
     <string name="terms_section_acceptance_body">By accessing or using SVTV, you agree to be bound by these Terms of Use and all applicable laws. If you do not agree with any part of these terms, please discontinue using the application.</string>
     <string name="terms_section_service_title">2. Third-Party Streaming &amp; Content</string>
-    <string name="terms_section_service_body">SVTV is a media discovery and playback client. Streams are loaded through external third-party embed providers (such as vidlink.pro and fallback hosts) that SVTV does not host, control, or operate. Users are solely responsible for ensuring they have the legal right to access any media in their jurisdiction.</string>
+    <string name="terms_section_service_body">SVTV is a media discovery and playback client. Streams are loaded via vidlink.pro, with direct downloads resolved through Internet Archive, optional user-configured Jellyfin servers, or supported stream links. Users are solely responsible for ensuring they have the legal right to access any media in their jurisdiction.</string>
     <string name="terms_section_tmdb_title">3. Catalog Metadata &amp; TMDB Notice</string>
     <string name="terms_section_tmdb_body">Movie and television titles, synopses, posters, and ratings are retrieved from The Movie Database (TMDB) APIs. SVTV is not affiliated with, endorsed, or certified by TMDB.</string>
     <string name="terms_section_downloads_title">4. Offline Downloads &amp; Personal Use</string>

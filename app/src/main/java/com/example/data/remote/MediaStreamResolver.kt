@@ -235,10 +235,6 @@ class MediaStreamResolver(context: Context) {
 
         private val EMBED_PAGE_HOSTS = listOf(
             "vidlink.pro",
-            "vidsrc.xyz",
-            "vidsrc.to",
-            "vidsrc.me",
-            "embed.su",
             "youtube.com",
             "youtu.be",
             "vimeo.com"
@@ -259,9 +255,6 @@ class MediaStreamResolver(context: Context) {
             }
             if (lower.contains("vidlink.pro/movie/") ||
                 lower.contains("vidlink.pro/tv/") ||
-                lower.contains("vidsrc.xyz/embed/") ||
-                lower.contains("vidsrc.to/embed/") ||
-                lower.contains("embed.su/embed/") ||
                 lower.contains("youtube.com/watch")
             ) {
                 return false

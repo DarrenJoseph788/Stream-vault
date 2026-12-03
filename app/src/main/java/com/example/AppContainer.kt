@@ -9,6 +9,7 @@ import com.example.data.remote.MediaStreamResolver
 import com.example.data.remote.TmdbClient
 import com.example.data.repository.DownloadRepository
 import com.example.data.repository.MediaRepository
+import com.streamvault.downloads.JellyfinDownloadManager
 
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
@@ -19,6 +20,10 @@ class AppContainer(context: Context) {
     val directMediaResolver = DirectMediaResolver(
         okHttpClient = TmdbClient.downloadOkHttp
     )
+    val jellyfinDownloadManager = JellyfinDownloadManager(
+        context = appContext,
+        client = TmdbClient.downloadOkHttp
+    )
     val mediaRepository = MediaRepository(
         api = TmdbClient.api,
         watchlistDao = database.watchlistDao()
@@ -28,7 +33,8 @@ class AppContainer(context: Context) {
         downloadDao = database.downloadDao(),
         settingsDataStore = settingsDataStore,
         streamResolver = streamResolver,
-        directMediaResolver = directMediaResolver
+        directMediaResolver = directMediaResolver,
+        jellyfinDownloadManager = jellyfinDownloadManager
     )
     val adMobController = AdMobController(appContext)
 }

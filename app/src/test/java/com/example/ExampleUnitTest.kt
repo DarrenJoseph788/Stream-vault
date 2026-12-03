@@ -1,5 +1,6 @@
 package com.example
 
+import com.example.data.local.JellyfinConfig
 import com.example.data.model.CustomHeaderConfig
 import com.example.data.model.DownloadQuality
 import com.example.data.model.SampleStreamCatalog
@@ -7,6 +8,7 @@ import com.example.data.model.StreamServer
 import com.example.data.remote.ArchiveIdentifierMapper
 import com.example.data.remote.ArchiveMetadataFile
 import com.example.data.remote.ArchiveMetadataResponse
+import com.example.data.remote.ArchiveSearchDoc
 import com.example.data.remote.DirectMediaResolver
 import com.example.data.remote.MediaStreamResolver
 import com.example.data.remote.StreamKind
@@ -15,34 +17,27 @@ import com.example.data.remote.StreamUrlClassifier
 import com.example.data.repository.DownloadRepository
 import com.example.ui.util.AppUpdateChecker
 import com.example.ui.util.DownloadFilenameFormatter
+import com.streamvault.downloads.DownloadOutcome
+import com.streamvault.downloads.JellyfinConfig as StreamVaultJellyfinConfig
+import com.streamvault.downloads.MediaDownloadRequest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 
 class ExampleUnitTest {
 
     @Test
-    fun streamServer_buildsValidVidlinkAndFallbackUrls() {
+    fun streamServer_buildsValidVidlinkUrlsAndPrunedSupportedList() {
+        assertEquals(listOf(StreamServer.VIDLINK), StreamServer.entries)
+
         val movieUrl = StreamServer.VIDLINK.buildEmbedUrl("movie", 550)
         assertTrue(movieUrl.startsWith("https://vidlink.pro/movie/550"))
 
         val tvUrl = StreamServer.VIDLINK.buildEmbedUrl("tv", 1396, season = 2, episode = 5)
         assertTrue(tvUrl.startsWith("https://vidlink.pro/tv/1396/2/5"))
-
-        assertEquals(
-            "https://vidsrc.xyz/embed/tv/1396/2-5",
-            StreamServer.VIDSRC_XYZ.buildEmbedUrl("tv", 1396, 2, 5)
-        )
-        assertEquals(
-            "https://vidsrc.to/embed/movie/550",
-            StreamServer.VIDSRC_TO.buildEmbedUrl("movie", 550)
-        )
-        assertEquals(
-            "https://embed.su/embed/tv/1396/2/5",
-            StreamServer.EMBED_SU.buildEmbedUrl("tv", 1396, 2, 5)
-        )
     }
 
     @Test
@@ -55,7 +50,7 @@ class ExampleUnitTest {
             episode = 5,
             quality = DownloadQuality.HD_720
         )
-        assertEquals("The_Agency_2024_S01E05_SVTV.mp4", result)
+        assertEquals("The_Agency_2024_S01E05_kimoiTV.com.mkv", result)
     }
 
     @Test
@@ -89,7 +84,7 @@ class ExampleUnitTest {
         )
         assertFalse(MediaStreamResolver.isValidDirectMediaUrl("http://example.com/video.mp4"))
         assertFalse(MediaStreamResolver.isValidDirectMediaUrl("https://vidlink.pro/movie/12345"))
-        assertFalse(MediaStreamResolver.isValidDirectMediaUrl("https://vidsrc.xyz/embed/tv/123/1-1"))
+        assertFalse(MediaStreamResolver.isValidDirectMediaUrl("https://vidlink.pro/tv/123/1/1"))
         assertFalse(MediaStreamResolver.isValidDirectMediaUrl("https://www.youtube.com/watch?v=abc"))
     }
 
@@ -139,8 +134,12 @@ class ExampleUnitTest {
         assertTrue(msg404.contains("404"))
         assertFalse(msg404.contains("403"))
 
-        val msg500 = DownloadRepository.formatHttpFailureReason(502)
+        val msg500 = DownloadRepository.formatHttpFailureReason(502, "Bad Gateway")
         assertTrue(msg500.contains("502"))
+        assertTrue(msg500.contains("Bad Gateway"))
+
+        val excMsg = DownloadRepository.formatExceptionReason(IOException("Connection reset"))
+        assertEquals("IOException: Connection reset", excMsg)
     }
 
     @Test
@@ -203,6 +202,49 @@ class ExampleUnitTest {
             urls
         )
         assertEquals("Night_of_the_Living_Dead_1968", ArchiveIdentifierMapper.findIdentifier(10331, "movie", "Night of the Living Dead"))
+        assertNull(ArchiveIdentifierMapper.findIdentifier(10331, "tv", "Night of the Living Dead"))
         assertNull(ArchiveIdentifierMapper.findIdentifier(999999, "movie", "Clayface"))
+
+        val searchDocs = listOf(
+            ArchiveSearchDoc(identifier = "unrelated_doc", title = "Something Else", year = 2020, downloads = 99999L),
+            ArchiveSearchDoc(identifier = "charade_wrong_year", title = "Charade (2002)", year = 2002, downloads = 50000L),
+            ArchiveSearchDoc(identifier = "charade_1963_hd", title = "Charade (1963)", year = 1963, downloads = 12000L)
+        )
+        assertEquals(
+            listOf("charade_1963_hd", "charade_wrong_year"),
+            DirectMediaResolver.selectMatchingArchiveIdentifiers(searchDocs, "Charade", "1963")
+        )
+    }
+
+    @Test
+    fun jellyfinConfig_andStreamVaultDownloadModels_matchSpecification() {
+        assertNull(JellyfinConfig.normalizeServerUrl(""))
+        assertNull(JellyfinConfig.normalizeServerUrl("MY_JELLYFIN_SERVER_URL"))
+        assertEquals("http://192.168.1.50:8096", JellyfinConfig.normalizeServerUrl("http://192.168.1.50:8096/"))
+        assertEquals("https://media.example.com/jf", JellyfinConfig.normalizeServerUrl("media.example.com/jf/"))
+        assertEquals("", JellyfinConfig.normalizeApiKey("MY_JELLYFIN_API_KEY"))
+        assertEquals("secret123", JellyfinConfig.normalizeApiKey(" secret123 "))
+
+        val jfConfig = StreamVaultJellyfinConfig(
+            serverUrl = "https://jellyfin.example.com",
+            apiKey = "secret123"
+        )
+        assertEquals("https://jellyfin.example.com", jfConfig.serverUrl)
+        assertEquals("secret123", jfConfig.apiKey)
+
+        val request = MediaDownloadRequest(
+            title = "The Agency",
+            year = "2024",
+            season = 1,
+            episode = 5,
+            tmdbId = "12345",
+            isSeries = true
+        )
+        assertTrue(request.isSeries)
+        assertEquals("720p", request.quality)
+        assertEquals(
+            "Offline download unavailable for this title",
+            DownloadOutcome.Unavailable().reason
+        )
     }
 }

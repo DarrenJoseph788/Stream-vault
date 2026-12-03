@@ -23,7 +23,7 @@ object StorageAccessHelper {
 
     const val LEGACY_PUBLIC_MOVIES = "legacy_public_movies"
     const val SVTV_SUBFOLDER = "SVTV"
-    private val VIDEO_EXTENSIONS = setOf("mp4", "mkv", "webm", "mov", "m4v")
+    private val VIDEO_EXTENSIONS = setOf("mp4", "mkv", "webm", "mov", "m4v", "avi", "ts")
 
     fun isLegacyStoragePermissionRequired(): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
@@ -116,8 +116,21 @@ object StorageAccessHelper {
         return existingSvtv ?: rootDoc.createDirectory(SVTV_SUBFOLDER)
     }
 
+    fun videoMimeTypeForFileName(fileName: String): String {
+        val lower = fileName.lowercase()
+        return when {
+            lower.endsWith(".mkv") -> "video/x-matroska"
+            lower.endsWith(".webm") -> "video/webm"
+            lower.endsWith(".mov") -> "video/quicktime"
+            lower.endsWith(".m4v") -> "video/x-m4v"
+            lower.endsWith(".avi") -> "video/x-msvideo"
+            lower.endsWith(".ts") -> "video/mp2t"
+            else -> "video/mp4"
+        }
+    }
+
     /**
-     * Creates (or replaces) a `video/mp4` DocumentFile inside the granted SAF `Movies/SVTV/` folder.
+     * Creates (or replaces) a video DocumentFile inside the granted SAF `Movies/SVTV/` folder.
      */
     fun createSvtvMp4Document(
         context: Context,
@@ -130,7 +143,7 @@ object StorageAccessHelper {
                 runCatching { existing.delete() }
             }
         }
-        return svtvDir.createFile("video/mp4", fileName)
+        return svtvDir.createFile(videoMimeTypeForFileName(fileName), fileName)
     }
 
     fun deleteDocumentIfExists(context: Context, uriString: String) {

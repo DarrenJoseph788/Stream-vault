@@ -15,6 +15,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -722,8 +723,13 @@ fun MediaLandscapeCard(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
+    val focused by interactionSource.collectIsFocusedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.965f else 1f,
+        targetValue = when {
+            pressed -> 0.965f
+            focused -> 1.04f
+            else -> 1f
+        },
         animationSpec = spring(stiffness = 420f),
         label = "landscape_card_scale"
     )
@@ -748,7 +754,11 @@ fun MediaLandscapeCard(
                 .aspectRatio(16f / 9f)
                 .clip(RoundedCornerShape(14.dp))
                 .background(AppleCardSurface)
-                .border(0.75.dp, AppleHairline, RoundedCornerShape(14.dp))
+                .border(
+                    width = if (focused) 2.dp else 0.75.dp,
+                    color = if (focused) ApplePureWhite else AppleHairline,
+                    shape = RoundedCornerShape(14.dp)
+                )
         ) {
             val imageUrl = item.backdropUrl ?: item.posterUrl
             if (imageUrl != null) {

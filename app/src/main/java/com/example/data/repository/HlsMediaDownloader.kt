@@ -193,7 +193,7 @@ class HlsMediaDownloader(private val context: Context) {
             val resolver = context.contentResolver
             val values = ContentValues().apply {
                 put(MediaStore.Video.Media.DISPLAY_NAME, fileName)
-                put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                put(MediaStore.Video.Media.MIME_TYPE, StorageAccessHelper.videoMimeTypeForFileName(fileName))
                 put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/SVTV")
                 put(MediaStore.Video.Media.IS_PENDING, 1)
             }
@@ -241,7 +241,12 @@ class HlsMediaDownloader(private val context: Context) {
                 input.copyTo(out)
             }
         }
-        MediaScannerConnection.scanFile(context, arrayOf(destFile.absolutePath), arrayOf("video/mp4"), null)
+        MediaScannerConnection.scanFile(
+            context,
+            arrayOf(destFile.absolutePath),
+            arrayOf(StorageAccessHelper.videoMimeTypeForFileName(fileName)),
+            null
+        )
         return Result.success(
             HlsDownloadOutcome(
                 localFilePath = destFile.absolutePath,

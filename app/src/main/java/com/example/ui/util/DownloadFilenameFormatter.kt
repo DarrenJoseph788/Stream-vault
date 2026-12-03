@@ -17,6 +17,30 @@ object DownloadFilenameFormatter {
         episode: Int? = null,
         quality: DownloadQuality = DownloadQuality.HD_720
     ): String {
+        val isTv = mediaType.equals("tv", ignoreCase = true)
+        val fileNameBody = buildBody(
+            mediaType = mediaType,
+            title = title,
+            releaseYear = releaseYear,
+            season = season,
+            episode = episode,
+            quality = quality
+        )
+        return if (isTv) {
+            "${fileNameBody}_kimoiTV.com.mkv"
+        } else {
+            "${fileNameBody}_SVTV.mp4"
+        }
+    }
+
+    private fun buildBody(
+        mediaType: String,
+        title: String,
+        releaseYear: String?,
+        season: Int?,
+        episode: Int?,
+        quality: DownloadQuality
+    ): String {
         val cleanTitle = sanitizeToken(title).ifBlank { "SVTV_Media" }
         val cleanYear = extractYear(releaseYear)
 
@@ -25,7 +49,8 @@ object DownloadFilenameFormatter {
             parts.add(cleanYear)
         }
 
-        if (mediaType.equals("tv", ignoreCase = true) && season != null && episode != null) {
+        val isTv = mediaType.equals("tv", ignoreCase = true)
+        if (isTv && season != null && episode != null) {
             val s = season.coerceAtLeast(0).toString().padStart(2, '0')
             val e = episode.coerceAtLeast(0).toString().padStart(2, '0')
             parts.add("S${s}E${e}")
@@ -35,10 +60,7 @@ object DownloadFilenameFormatter {
             parts.add(qualityToken)
         }
 
-        parts.add("SVTV")
-
-        val base = MULTI_UNDERSCORE_REGEX.replace(parts.joinToString("_"), "_").trim('_')
-        return "$base.mp4"
+        return MULTI_UNDERSCORE_REGEX.replace(parts.joinToString("_"), "_").trim('_')
     }
 
     fun sanitizeToken(raw: String): String {

@@ -2,6 +2,7 @@ package com.example.data.remote
 
 import android.util.Log
 import com.example.data.model.CustomHeaderConfig
+import com.squareup.moshi.Json
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.CancellationException
@@ -13,6 +14,7 @@ import retrofit2.Retrofit
 import retrofit2.converter.moshi.MoshiConverterFactory
 import retrofit2.http.GET
 import retrofit2.http.Path
+import retrofit2.http.Query
 import java.net.URLEncoder
 
 data class DirectMediaMatch(
@@ -35,11 +37,36 @@ data class ArchiveMetadataFile(
     val size: Any? = null
 )
 
+data class ArchiveSearchResponse(
+    val response: ArchiveSearchBody? = null
+)
+
+data class ArchiveSearchBody(
+    val docs: List<ArchiveSearchDoc> = emptyList()
+)
+
+data class ArchiveSearchDoc(
+    val identifier: String? = null,
+    val title: String? = null,
+    val year: Any? = null,
+    val downloads: Long? = null
+)
+
 interface InternetArchiveMetadataApiService {
     @GET("metadata/{identifier}")
     suspend fun getMetadata(
         @Path("identifier") identifier: String
     ): ArchiveMetadataResponse
+
+    @GET("advancedsearch.php")
+    suspend fun searchMovies(
+        @Query("q") query: String,
+        @Query("fl[]") fields: List<String> = listOf("identifier", "title", "year", "downloads"),
+        @Query("sort[]") sort: String = "downloads desc",
+        @Query("rows") rows: Int = 10,
+        @Query("page") page: Int = 1,
+        @Query("output") output: String = "json"
+    ): ArchiveSearchResponse
 }
 
 object ArchiveIdentifierMapper {
@@ -89,9 +116,10 @@ object ArchiveIdentifierMapper {
     )
 
     fun findIdentifier(tmdbId: Int, mediaType: String, title: String): String? {
-        if (!mediaType.equals("tv", ignoreCase = true)) {
-            tmdbMovieIdToIdentifier[tmdbId]?.let { return it }
+        if (mediaType.equals("tv", ignoreCase = true)) {
+            return null
         }
+        tmdbMovieIdToIdentifier[tmdbId]?.let { return it }
         val normalized = normalizeTitle(title)
         return if (normalized.isNotEmpty()) normalizedTitleToIdentifier[normalized] else null
     }
@@ -120,20 +148,65 @@ class DirectMediaResolver(
         .build()
         .create(InternetArchiveMetadataApiService::class.java)
 
+    /**
+     * For movie downloads only: checks Internet Archive first (curated mapping + Archive search)
+     * and verifies a downloadable non-zero .mp4/.webm file before returning a match.
+     */
     suspend fun resolveDirectDownload(
         tmdbId: Int,
         mediaType: String,
-        title: String
+        title: String,
+        releaseYear: String = ""
     ): DirectMediaMatch? = withContext(Dispatchers.IO) {
-        val archiveIdentifier = ArchiveIdentifierMapper.findIdentifier(
+        if (mediaType.equals("tv", ignoreCase = true)) {
+            return@withContext null
+        }
+
+        val mappedIdentifier = ArchiveIdentifierMapper.findIdentifier(
             tmdbId = tmdbId,
             mediaType = mediaType,
             title = title
         )
-        if (archiveIdentifier.isNullOrBlank()) {
-            return@withContext null
+        if (!mappedIdentifier.isNullOrBlank()) {
+            resolveFromInternetArchive(mappedIdentifier)?.let { return@withContext it }
         }
-        resolveFromInternetArchive(archiveIdentifier)
+
+        val normalizedTitle = ArchiveIdentifierMapper.normalizeTitle(title)
+        if (normalizedTitle.isNotBlank()) {
+            val searchedIdentifiers = searchArchiveMovieIdentifiers(
+                title = title,
+                releaseYear = releaseYear
+            )
+            for (candidateId in searchedIdentifiers) {
+                if (candidateId == mappedIdentifier) continue
+                resolveFromInternetArchive(candidateId)?.let { return@withContext it }
+            }
+        }
+
+        null
+    }
+
+    private suspend fun searchArchiveMovieIdentifiers(
+        title: String,
+        releaseYear: String
+    ): List<String> {
+        val cleanQueryTitle = title.replace("\"", " ").trim()
+        if (cleanQueryTitle.isEmpty()) return emptyList()
+        val luceneQuery =
+            "(collection:feature_films OR mediatype:movies) AND mediatype:movies AND title:\"$cleanQueryTitle\""
+        return try {
+            val searchResp = archiveService.searchMovies(query = luceneQuery)
+            selectMatchingArchiveIdentifiers(
+                docs = searchResp.response?.docs.orEmpty(),
+                targetTitle = title,
+                targetYear = releaseYear
+            )
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            Log.w(TAG, "Internet Archive search skipped for '$title': ${e.message}")
+            emptyList()
+        }
     }
 
     private suspend fun resolveFromInternetArchive(identifier: String): DirectMediaMatch? {
@@ -206,6 +279,49 @@ class DirectMediaResolver(
         private const val TAG = "SVTVDirectMedia"
         private const val ARCHIVE_BASE_URL = "https://archive.org/"
         private const val MIN_FEATURE_BYTES = 5L * 1024L * 1024L
+
+        fun selectMatchingArchiveIdentifiers(
+            docs: List<ArchiveSearchDoc>,
+            targetTitle: String,
+            targetYear: String = ""
+        ): List<String> {
+            val normalizedTarget = ArchiveIdentifierMapper.normalizeTitle(targetTitle)
+            if (normalizedTarget.isEmpty()) return emptyList()
+            val cleanTargetYear = Regex("\\b(19\\d{2}|20\\d{2})\\b")
+                .find(targetYear)?.groupValues?.getOrNull(1).orEmpty()
+
+            return docs.mapNotNull { doc ->
+                val id = doc.identifier?.trim().orEmpty()
+                val rawDocTitle = doc.title?.trim().orEmpty()
+                if (id.isEmpty() || rawDocTitle.isEmpty()) return@mapNotNull null
+
+                val strippedTitle = rawDocTitle.replace(Regex("\\s*\\((19\\d{2}|20\\d{2})\\)\\s*$"), "")
+                val normDocTitle = ArchiveIdentifierMapper.normalizeTitle(rawDocTitle)
+                val normStrippedTitle = ArchiveIdentifierMapper.normalizeTitle(strippedTitle)
+                val exactTitleMatch = normDocTitle == normalizedTarget || normStrippedTitle == normalizedTarget
+                if (!exactTitleMatch) return@mapNotNull null
+
+                val docYear = when (val y = doc.year) {
+                    is Number -> y.toInt().toString()
+                    is String -> y.trim().take(4)
+                    else -> ""
+                }
+                val yearMismatchPenalty = if (
+                    cleanTargetYear.isNotEmpty() &&
+                    docYear.isNotEmpty() &&
+                    docYear != cleanTargetYear
+                ) {
+                    1
+                } else {
+                    0
+                }
+                Triple(id, yearMismatchPenalty, -(doc.downloads ?: 0L))
+            }
+                .sortedWith(compareBy<Triple<String, Int, Long>>({ it.second }, { it.third }))
+                .map { it.first }
+                .distinct()
+                .take(3)
+        }
 
         fun selectBestArchiveMediaUrls(
             identifier: String,

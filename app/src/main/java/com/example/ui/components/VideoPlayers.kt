@@ -156,6 +156,16 @@ fun StreamEmbedWebView(
                           try {
                             var vids = document.querySelectorAll('video');
                             if (!vids || vids.length === 0) return "unknown";
+                            for (var k = 0; k < vids.length; k++) {
+                              if (!vids[k].dataset.svtvAutoUnmuted) {
+                                vids[k].defaultMuted = false;
+                                vids[k].muted = false;
+                                if (vids[k].volume === 0) vids[k].volume = 1.0;
+                                if (!vids[k].paused && vids[k].readyState >= 2) {
+                                  vids[k].dataset.svtvAutoUnmuted = "1";
+                                }
+                              }
+                            }
                             for (var i = 0; i < vids.length; i++) {
                               if (!vids[i].paused && !vids[i].ended && vids[i].readyState >= 2) {
                                 return "playing";
@@ -198,10 +208,6 @@ fun StreamEmbedWebView(
     val allowedHostHints = remember {
         listOf(
             "vidlink.pro",
-            "vidsrc.xyz",
-            "vidsrc.to",
-            "vidsrc.me",
-            "embed.su",
             "cloudflare",
             "bunny",
             "akamai",
@@ -343,6 +349,21 @@ fun StreamEmbedWebView(
 
                                 override fun onPageFinished(view: WebView?, url: String?) {
                                     isLoading = false
+                                    view?.evaluateJavascript(
+                                        """
+                                        (function() {
+                                          try {
+                                            var vids = document.querySelectorAll('video');
+                                            for (var i = 0; i < vids.length; i++) {
+                                              vids[i].defaultMuted = false;
+                                              vids[i].muted = false;
+                                              if (vids[i].volume === 0) vids[i].volume = 1.0;
+                                            }
+                                          } catch (e) {}
+                                        })();
+                                        """.trimIndent(),
+                                        null
+                                    )
                                 }
 
                                 override fun shouldInterceptRequest(

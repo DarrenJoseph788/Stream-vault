@@ -22,6 +22,10 @@ import com.example.data.remote.StreamResolutionResult
 import com.example.data.remote.TmdbClient
 import com.example.ui.util.DownloadFilenameFormatter
 import com.example.ui.util.StorageAccessHelper
+import com.streamvault.downloads.DownloadOutcome
+import com.streamvault.downloads.JellyfinConfig as StreamVaultJellyfinConfig
+import com.streamvault.downloads.JellyfinDownloadManager
+import com.streamvault.downloads.MediaDownloadRequest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -61,7 +65,8 @@ class DownloadRepository(
     private val downloadDao: DownloadDao,
     private val settingsDataStore: SettingsDataStore,
     private val streamResolver: MediaStreamResolver,
-    private val directMediaResolver: DirectMediaResolver = DirectMediaResolver()
+    private val directMediaResolver: DirectMediaResolver = DirectMediaResolver(),
+    private val jellyfinDownloadManager: JellyfinDownloadManager = JellyfinDownloadManager(context.applicationContext)
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val hlsDownloader = HlsMediaDownloader(context.applicationContext)
@@ -175,6 +180,8 @@ class DownloadRepository(
             val existing = downloadDao.getById(id) ?: return@launch
             val quality = DownloadQuality.entries.firstOrNull { it.label == existing.quality }
                 ?: DownloadQuality.HD_720
+            val isJellyfinUrl = existing.sourceUrl.contains("/Items/", ignoreCase = true) &&
+                existing.sourceUrl.substringBefore('?').endsWith("/Download", ignoreCase = true)
             val request = DownloadRequest(
                 tmdbId = existing.tmdbId,
                 mediaType = existing.mediaType,
@@ -186,7 +193,9 @@ class DownloadRepository(
                 episode = existing.episode,
                 episodeTitle = existing.episodeTitle,
                 quality = quality,
-                sourceUrl = existing.sourceUrl.takeIf { MediaStreamResolver.isValidDirectMediaUrl(it) }.orEmpty()
+                sourceUrl = existing.sourceUrl
+                    .takeIf { !isJellyfinUrl && MediaStreamResolver.isValidDirectMediaUrl(it) }
+                    .orEmpty()
             )
             upsertQueuedRow(id, request, "Re-resolving stream for ${request.title}…")
             launchBackgroundDownload(id, request)
@@ -241,6 +250,88 @@ class DownloadRepository(
 
     private suspend fun resolveAndDownload(id: String, request: DownloadRequest) {
         val preferredServer = settingsDataStore.preferredServerFlow.first()
+        val grantedTreeUri = settingsDataStore.storageFolderUriFlow.first()
+        val safMoviesTreeUri = if (StorageAccessHelper.hasPersistedSafGrant(context, grantedTreeUri)) {
+            runCatching { Uri.parse(grantedTreeUri) }.getOrNull()
+        } else {
+            null
+        }
+
+        var jellyfinErrorReason: String? = null
+        if (request.sourceUrl.isBlank()) {
+            val jfSettings = settingsDataStore.jellyfinConfigFlow.first()
+            val canTryJellyfin = jfSettings.serverUrl.isNotBlank() &&
+                jfSettings.apiKey.isNotBlank() &&
+                safMoviesTreeUri != null
+
+            if (canTryJellyfin) {
+                downloadDao.updateProgress(
+                    id = id,
+                    downloadedBytes = 0L,
+                    totalBytes = 0L,
+                    status = DownloadStatus.DOWNLOADING.name,
+                    errorMessage = null
+                )
+                var lastProgressUpdateMs = 0L
+                val jellyfinFinished = java.util.concurrent.atomic.AtomicBoolean(false)
+                val outcome = jellyfinDownloadManager.downloadMedia(
+                    requestItem = MediaDownloadRequest(
+                        title = request.title,
+                        year = DownloadFilenameFormatter.extractYear(request.releaseYear).ifBlank { null },
+                        season = request.season,
+                        episode = request.episode,
+                        quality = request.quality.label.substringBefore(" ").ifBlank { "720p" },
+                        tmdbId = request.tmdbId.toString(),
+                        isSeries = request.mediaType.equals("tv", ignoreCase = true),
+                        fallbackDirectUrl = null
+                    ),
+                    moviesTreeUri = safMoviesTreeUri,
+                    jellyfinConfig = StreamVaultJellyfinConfig(
+                        serverUrl = jfSettings.serverUrl,
+                        apiKey = jfSettings.apiKey
+                    ),
+                    onProgress = { downloaded, total ->
+                        val now = System.currentTimeMillis()
+                        if (!jellyfinFinished.get() && now - lastProgressUpdateMs >= 250L) {
+                            lastProgressUpdateMs = now
+                            scope.launch {
+                                if (!jellyfinFinished.get()) {
+                                    downloadDao.updateProgress(
+                                        id = id,
+                                        downloadedBytes = downloaded,
+                                        totalBytes = total.coerceAtLeast(0L),
+                                        status = DownloadStatus.DOWNLOADING.name,
+                                        errorMessage = null
+                                    )
+                                }
+                            }
+                        }
+                    }
+                )
+                jellyfinFinished.set(true)
+
+                when (outcome) {
+                    is DownloadOutcome.Success -> {
+                        val publicMovies = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES)
+                        val displayPath = File(File(publicMovies, DOWNLOAD_SUBFOLDER), outcome.fileName).absolutePath
+                        downloadDao.updateSystemDownloadState(
+                            id = id,
+                            downloadedBytes = outcome.bytesWritten,
+                            totalBytes = outcome.bytesWritten,
+                            status = DownloadStatus.COMPLETED.name,
+                            errorMessage = null,
+                            localFilePath = displayPath,
+                            fileUri = outcome.uri.toString()
+                        )
+                        return
+                    }
+                    is DownloadOutcome.Error -> {
+                        jellyfinErrorReason = outcome.message
+                    }
+                    is DownloadOutcome.Unavailable -> Unit
+                }
+            }
+        }
 
         val resolution = if (request.sourceUrl == SampleStreamCatalog.DEFAULT_SAMPLE_MP4) {
             StreamResolutionResult.Success(
@@ -253,12 +344,14 @@ class DownloadRepository(
                 server = preferredServer
             )
         } else {
-            val directMatch = if (request.sourceUrl.isBlank()) {
+            val isMovieDownload = !request.mediaType.equals("tv", ignoreCase = true)
+            val directMatch = if (isMovieDownload && request.sourceUrl.isBlank()) {
                 try {
                     directMediaResolver.resolveDirectDownload(
                         tmdbId = request.tmdbId,
                         mediaType = request.mediaType,
-                        title = request.title
+                        title = request.title,
+                        releaseYear = request.releaseYear
                     )
                 } catch (ce: CancellationException) {
                     throw ce
@@ -294,12 +387,16 @@ class DownloadRepository(
                     )
                 }
 
-                if (resolvedFallback is StreamResolutionResult.Unavailable && request.sourceUrl.isNotBlank()) {
+                if (resolvedFallback is StreamResolutionResult.Unavailable &&
+                    isMovieDownload &&
+                    request.sourceUrl.isNotBlank()
+                ) {
                     val secondaryDirectMatch = try {
                         directMediaResolver.resolveDirectDownload(
                             tmdbId = request.tmdbId,
                             mediaType = request.mediaType,
-                            title = request.title
+                            title = request.title,
+                            releaseYear = request.releaseYear
                         )
                     } catch (ce: CancellationException) {
                         throw ce
@@ -328,15 +425,23 @@ class DownloadRepository(
                     id = id,
                     request = request,
                     sourceUrl = "",
-                    errorMessage = resolution.reason
+                    errorMessage = jellyfinErrorReason ?: resolution.reason
                 )
             }
             is StreamResolutionResult.Success -> {
-                val fileName = resolveOutputFilename(request, resolution.streamUrl)
+                val fileName = resolveOutputFilename(
+                    request = request,
+                    resolvedUrl = resolution.streamUrl
+                )
                 if (resolution.kind == StreamKind.HLS_MANIFEST) {
                     runHlsDownload(id, request, resolution, fileName)
                 } else {
-                    downloadDirectMp4WithOkHttp(id, request, resolution, fileName)
+                    downloadDirectMp4WithOkHttp(
+                        id = id,
+                        request = request,
+                        resolution = resolution,
+                        initialFileName = fileName
+                    )
                 }
             }
         }
@@ -450,9 +555,10 @@ class DownloadRepository(
         // 2. MediaStore Videos (Android 10+) -> Movies/SVTV/<fileName>
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val resolver = context.contentResolver
+            val mimeType = StorageAccessHelper.videoMimeTypeForFileName(fileName)
             val values = ContentValues().apply {
                 put(MediaStore.Video.Media.DISPLAY_NAME, fileName)
-                put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                put(MediaStore.Video.Media.MIME_TYPE, mimeType)
                 put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/$DOWNLOAD_SUBFOLDER")
                 put(MediaStore.Video.Media.IS_PENDING, 1)
             }
@@ -515,7 +621,7 @@ class DownloadRepository(
                 MediaScannerConnection.scanFile(
                     context,
                     arrayOf(destFile.absolutePath),
-                    arrayOf("video/mp4"),
+                    arrayOf(StorageAccessHelper.videoMimeTypeForFileName(fileName)),
                     null
                 )
             }
@@ -554,7 +660,7 @@ class DownloadRepository(
         id: String,
         request: DownloadRequest,
         resolution: StreamResolutionResult.Success,
-        fileName: String
+        initialFileName: String
     ) {
         val resolvedUrl = resolution.streamUrl
         val existing = downloadDao.getById(id)
@@ -596,7 +702,7 @@ class DownloadRepository(
             val response = executeDirectRequestWithHeaders(resolvedUrl, resolution.headers)
             response.use { resp ->
                 if (!resp.isSuccessful) {
-                    val errorMsg = formatHttpFailureReason(resp.code)
+                    val errorMsg = formatHttpFailureReason(resp.code, resp.message)
                     Log.w(TAG, "Direct OkHttp download failed HTTP ${resp.code} for $resolvedUrl")
                     markFailed(id, request, resolvedUrl, errorMsg)
                     return
@@ -622,6 +728,7 @@ class DownloadRepository(
                     return
                 }
 
+                val fileName = initialFileName
                 val totalBytes = body.contentLength().coerceAtLeast(0L)
                 sink = openDestinationSink(fileName, grantedTreeUri)
                 val activeSink = sink
@@ -697,7 +804,7 @@ class DownloadRepository(
                 id = id,
                 request = request,
                 sourceUrl = resolvedUrl,
-                errorMessage = e.localizedMessage ?: "Network error while downloading video."
+                errorMessage = formatExceptionReason(e)
             )
         }
     }
@@ -734,36 +841,46 @@ class DownloadRepository(
         )
     }
 
-    private fun resolveOutputFilename(request: DownloadRequest, resolvedUrl: String): String {
-        return if (resolvedUrl == SampleStreamCatalog.DEFAULT_SAMPLE_MP4) {
-            SampleStreamCatalog.DEFAULT_SAMPLE_FILENAME
-        } else {
-            DownloadFilenameFormatter.format(
-                mediaType = request.mediaType,
-                title = request.title,
-                releaseYear = request.releaseYear,
-                season = request.season,
-                episode = request.episode,
-                quality = request.quality
-            )
+    private fun resolveOutputFilename(
+        request: DownloadRequest,
+        resolvedUrl: String
+    ): String {
+        if (resolvedUrl == SampleStreamCatalog.DEFAULT_SAMPLE_MP4) {
+            return SampleStreamCatalog.DEFAULT_SAMPLE_FILENAME
         }
+        return DownloadFilenameFormatter.format(
+            mediaType = request.mediaType,
+            title = request.title,
+            releaseYear = request.releaseYear,
+            season = request.season,
+            episode = request.episode,
+            quality = request.quality
+        )
     }
 
     companion object {
         private const val TAG = "SVTVDownload"
         const val DOWNLOAD_SUBFOLDER = "SVTV"
 
-        fun formatHttpFailureReason(httpCode: Int): String {
+        fun formatHttpFailureReason(httpCode: Int, httpMessage: String = ""): String {
+            val detail = httpMessage.trim().takeIf { it.isNotEmpty() }?.let { " $it" }.orEmpty()
             return when (httpCode) {
-                401 -> "Media host requires authorization (HTTP 401)."
-                403 -> "Media host refused access (HTTP 403)."
-                404 -> "Video file not found on host (HTTP 404)."
-                410 -> "Media link expired or is no longer available (HTTP 410)."
-                429 -> "Media host rate-limited this download (HTTP 429)."
-                in 400..499 -> "Media host rejected download request (HTTP $httpCode)."
-                in 500..599 -> "Media host server error (HTTP $httpCode)."
-                else -> "Download failed with HTTP status $httpCode."
+                401 -> "Media host requires authorization (HTTP 401$detail)."
+                403 -> "Media host refused access (HTTP 403$detail)."
+                404 -> "Video file not found on host (HTTP 404$detail)."
+                410 -> "Media link expired or is no longer available (HTTP 410$detail)."
+                429 -> "Media host rate-limited this download (HTTP 429$detail)."
+                in 400..499 -> "Media host rejected download request (HTTP $httpCode$detail)."
+                in 500..599 -> "Media host server error (HTTP $httpCode$detail)."
+                else -> "Download failed with HTTP $httpCode$detail."
             }
+        }
+
+        fun formatExceptionReason(throwable: Throwable): String {
+            val simpleName = throwable::class.java.simpleName.ifBlank { "Exception" }
+            val message = throwable.localizedMessage?.trim()?.takeIf { it.isNotEmpty() }
+                ?: "Download failed"
+            return "$simpleName: $message"
         }
     }
 }

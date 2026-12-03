@@ -163,21 +163,6 @@ enum class StreamServer(
         label = "VidLink Pro",
         originUrl = "https://vidlink.pro/",
         description = "Primary fast embed & stream player"
-    ),
-    VIDSRC_XYZ(
-        label = "VidSrc XYZ",
-        originUrl = "https://vidsrc.xyz/",
-        description = "Mirror stream host"
-    ),
-    VIDSRC_TO(
-        label = "VidSrc To",
-        originUrl = "https://vidsrc.to/",
-        description = "Secondary mirror stream host"
-    ),
-    EMBED_SU(
-        label = "Embed.su",
-        originUrl = "https://embed.su/",
-        description = "Backup embed host"
     );
 
     fun buildEmbedUrl(mediaType: String, tmdbId: Int, season: Int = 1, episode: Int = 1): String {
@@ -188,28 +173,11 @@ enum class StreamServer(
             } else {
                 "https://vidlink.pro/movie/$tmdbId?primaryColor=0A84FF&secondaryColor=1C1C1E&iconColor=FFFFFF&autoplay=true"
             }
-            VIDSRC_XYZ -> if (isTv) {
-                "https://vidsrc.xyz/embed/tv/$tmdbId/$season-$episode"
-            } else {
-                "https://vidsrc.xyz/embed/movie/$tmdbId"
-            }
-            VIDSRC_TO -> if (isTv) {
-                "https://vidsrc.to/embed/tv/$tmdbId/$season/$episode"
-            } else {
-                "https://vidsrc.to/embed/movie/$tmdbId"
-            }
-            EMBED_SU -> if (isTv) {
-                "https://embed.su/embed/tv/$tmdbId/$season/$episode"
-            } else {
-                "https://embed.su/embed/movie/$tmdbId"
-            }
         }
     }
 
     companion object {
-        fun fromName(name: String?): StreamServer {
-            return entries.firstOrNull { it.name == name } ?: VIDLINK
-        }
+        fun fromName(@Suppress("UNUSED_PARAMETER") name: String?): StreamServer = VIDLINK
     }
 }
 
